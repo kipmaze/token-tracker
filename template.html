@@ -1,0 +1,926 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'self';">
+<title>Token Tracker</title>
+<script>
+(function () {
+  function ok(t) { return t === 'light' || t === 'dark'; }
+  var t = null;
+  try { t = new URLSearchParams(location.search).get('theme'); } catch (e) { }
+  if (!ok(t)) { try { t = localStorage.getItem('tt-theme'); } catch (e) { } }
+  if (!ok(t)) t = 'dark';
+  document.documentElement.setAttribute('data-theme', t);
+})();
+</script>
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#0d1117; --panel:#161b22; --panel2:#1c2128; --border:#30363d; --text:#e6edf3; --muted:#8b949e;
+  --blue:#58a6ff; --green:#3fb950; --purple:#bc8cff; --orange:#d29922; --red:#f85149;
+  --l0:#161b22; --l1:#0e2a47; --l2:#123f6b; --l3:#1a5b9a; --l4:#2f81f7;
+  --head:#c9d1d9; --tip-bg:#1f242c; --hover-border:#484f58; --row:#21262d; --bar:#21262d;
+  --cell-line:rgba(255,255,255,.04); --footer:#6e7681; --mask:rgba(0,0,0,.68);
+  --err-border:#6e2a2a; --err-bg:#2d1214; --err-text:#ffb4ae;
+  --seg-bg:#0f141b;
+}
+html[data-theme="light"]{
+  color-scheme:light;
+  --bg:#ffffff; --panel:#f6f8fa; --panel2:#eef1f4; --border:#d0d7de; --text:#1f2328; --muted:#656d76;
+  --blue:#0969da; --green:#1a7f37; --purple:#8250df; --orange:#9a6700; --red:#cf222e;
+  --l0:#ebedf0; --l1:#c6e6ff; --l2:#7cc4ff; --l3:#3a9bff; --l4:#0969da;
+  --head:#1f2328; --tip-bg:#ffffff; --hover-border:#8c959f; --row:#eaeef2; --bar:#eaeef2;
+  --cell-line:rgba(0,0,0,.06); --footer:#8c959f; --mask:rgba(31,35,40,.35);
+  --err-border:#ff8182; --err-bg:#ffebe9; --err-text:#a40e26;
+  --seg-bg:#eef1f4;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 "Segoe UI","Microsoft YaHei",system-ui,sans-serif}
+.wrap{max-width:1180px;margin:0 auto;padding:24px 20px 48px}
+header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:14px}
+h1{font-size:22px;margin:0 0 4px;letter-spacing:.3px}
+.sub{color:var(--muted);font-size:12px}
+.error{display:none;margin:0 0 16px;padding:10px 14px;border:1px solid var(--err-border);background:var(--err-bg);color:var(--err-text);border-radius:8px;font-size:13px}
+
+/* 顶部时间切换 */
+.rangebar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:10px 14px;margin-bottom:14px}
+.seg{display:inline-flex;background:var(--seg-bg);border:1px solid var(--border);border-radius:999px;padding:3px;gap:2px;flex-wrap:wrap}
+.seg button{background:transparent;border:0;color:var(--muted);border-radius:999px;padding:5px 14px;font:13px "Segoe UI","Microsoft YaHei",system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+.seg button:hover{color:var(--text)}
+.seg button.active{background:#1f6feb;color:#fff}
+.custom-range{display:flex;align-items:center;gap:6px;margin-left:auto}
+.custom-range label{color:var(--muted);font-size:12px}
+.custom-range input[type=date]{background:var(--panel2);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:4px 8px;font:12px "Segoe UI","Microsoft YaHei",system-ui,sans-serif}
+.custom-range input[type=date]:focus{outline:none;border-color:var(--blue)}
+.custom-range .sep{color:var(--muted);font-size:12px}
+.rangebar .info{color:var(--muted);font-size:12px;width:100%}
+
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:16px}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px 16px}
+.card .label{color:var(--muted);font-size:12px;margin-bottom:6px}
+.card .value{font-size:22px;font-weight:600;letter-spacing:.3px}
+.card .hint{color:var(--muted);font-size:12px;margin-top:6px}
+.panel{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:16px;margin-bottom:16px}
+.panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.panel h2{font-size:14px;margin:0;font-weight:600;color:var(--head)}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{border:1px solid var(--border);background:transparent;color:var(--muted);border-radius:999px;padding:4px 12px;font-size:12px;cursor:pointer}
+.chip:hover{color:var(--text);border-color:var(--hover-border)}
+.chip.active{background:#1f6feb;border-color:#1f6feb;color:#fff}
+.heat-scroll{overflow-x:auto;padding-bottom:4px}
+.heat{display:flex;gap:10px;align-items:flex-start;min-width:max-content}
+.weekdays{display:grid;grid-template-rows:repeat(7,16px);gap:4px;color:var(--muted);font-size:11px;line-height:16px;text-align:right;width:22px;flex:none}
+.weekdays span{visibility:hidden}
+.weekdays span.on{visibility:visible}
+.weeks{display:flex;gap:4px}
+.week{display:grid;grid-template-rows:repeat(7,16px);gap:4px}
+.cell{width:16px;height:16px;border-radius:3px;background:var(--l0);outline:1px solid var(--cell-line);cursor:default;position:relative}
+.cell.in{cursor:pointer}
+.cell.in:hover{outline:1px solid var(--blue)}
+.cell.l1{background:var(--l1)} .cell.l2{background:var(--l2)} .cell.l3{background:var(--l3)} .cell.l4{background:var(--l4)}
+.cell.out{background:transparent;outline:none}
+.cell.sel{outline:1.5px solid var(--blue)}
+.legend{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px;margin-top:10px;justify-content:flex-end}
+.legend .cell{cursor:default}
+.tip{position:fixed;z-index:50;pointer-events:none;display:none;background:var(--tip-bg);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:12px;color:var(--text);box-shadow:0 8px 24px rgba(0,0,0,.4);max-width:320px}
+.tip b{font-weight:600}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{color:var(--muted);font-weight:500;text-align:left;padding:8px 10px;border-bottom:1px solid var(--border);white-space:nowrap}
+td{padding:8px 10px;border-bottom:1px solid var(--row);vertical-align:top}
+tr:last-child td{border-bottom:none}
+.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.bar{height:6px;border-radius:3px;background:var(--bar);overflow:hidden;min-width:80px}
+.bar i{display:block;height:100%;background:linear-gradient(90deg,#1f6feb,#58a6ff)}
+.log-scroll{max-height:400px;overflow:auto}
+.log-scroll table{font-size:12px}
+.log-scroll th{position:sticky;top:0;background:var(--panel);z-index:1}
+.log-scroll .task{max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.log-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.log-tools label{color:var(--muted);font-size:12px}
+.log-tools select{background:var(--panel2);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:4px 8px;font:12px "Segoe UI","Microsoft YaHei",system-ui,sans-serif}
+.log-tools select:focus{outline:none;border-color:var(--blue)}
+.log-foot{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-top:10px;color:var(--muted);font-size:12px}
+.log-foot button{background:transparent;border:1px solid var(--border);color:var(--muted);border-radius:8px;padding:3px 10px;font-size:12px;cursor:pointer}
+.log-foot button:hover{color:var(--text);border-color:var(--hover-border)}
+.log-foot button:disabled{opacity:.45;cursor:default}
+.badge{display:inline-block;border:1px solid var(--border);border-radius:4px;padding:0 5px;font-size:11px;color:var(--muted);margin-left:6px}
+.badge.est{border-color:var(--orange);color:var(--orange)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:middle}
+.muted{color:var(--muted)}
+.notes{margin:0;padding-left:18px;color:var(--muted);font-size:12px}
+.notes li{margin:4px 0}
+footer{color:var(--footer);font-size:11px;text-align:center;margin-top:24px;line-height:1.7}
+.modal{position:fixed;inset:0;background:var(--mask);display:none;align-items:flex-start;justify-content:center;padding:5vh 16px;z-index:100}
+.modal.show{display:flex}
+.modal-box{background:var(--panel);border:1px solid var(--border);border-radius:12px;width:100%;max-width:820px;max-height:88vh;overflow:auto;padding:18px 20px}
+.modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
+.modal-head h3{margin:0;font-size:16px}
+.close{background:transparent;border:1px solid var(--border);color:var(--muted);border-radius:8px;padding:4px 10px;cursor:pointer}
+.close:hover{color:var(--text)}
+.close:disabled{opacity:.6;cursor:default}
+.price-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.price-grid label{display:flex;flex-direction:column;gap:4px;color:var(--muted);font-size:12px}
+.price-grid input{background:var(--panel2);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:6px 8px;font:13px "Segoe UI","Microsoft YaHei",system-ui,sans-serif}
+.price-grid input:focus{outline:none;border-color:var(--blue)}
+.row-action{background:transparent;border:1px solid var(--border);color:var(--muted);border-radius:6px;padding:1px 8px;font-size:11px;cursor:pointer}
+.row-action:hover{color:var(--text);border-color:var(--hover-border)}
+.modal .sum{display:flex;gap:18px;flex-wrap:wrap;color:var(--muted);font-size:12px;margin-bottom:12px}
+.modal .sum b{color:var(--text);font-weight:600}
+@media (max-width:640px){.wrap{padding:16px 12px 32px}.card .value{font-size:19px}.custom-range{margin-left:0;width:100%}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Token Tracker</h1>
+      <div class="sub" id="range"></div>
+    </div>
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+      <div class="sub" id="generated"></div>
+      <button class="close" id="refreshBtn" type="button" title="立即采集最新数据">刷新数据</button>
+      <button class="close" id="themeBtn" type="button" title="切换深色 / 浅色主题">浅色</button>
+    </div>
+  </header>
+
+  <div class="error" id="error"></div>
+
+  <section class="rangebar">
+    <div class="seg" id="rangeSeg">
+      <button type="button" data-r="today">今天</button>
+      <button type="button" data-r="7">近 7 天</button>
+      <button type="button" data-r="30">近 30 天</button>
+      <button type="button" data-r="all">全部</button>
+    </div>
+    <div class="custom-range">
+      <label for="dateFrom">自定义</label>
+      <input type="date" id="dateFrom">
+      <span class="sep">至</span>
+      <input type="date" id="dateTo">
+    </div>
+    <div class="info" id="rangeInfo"></div>
+  </section>
+
+  <section class="cards" id="cards"></section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>每日用量</h2>
+      <div class="chips" id="chips"></div>
+    </div>
+    <div class="heat-scroll">
+      <div class="heat">
+        <div class="weekdays">
+          <span></span><span class="on">一</span><span></span><span class="on">三</span><span></span><span class="on">五</span><span></span>
+        </div>
+        <div class="weeks" id="weeks"></div>
+      </div>
+    </div>
+    <div class="legend">
+      <span>少</span><span class="cell l0"></span><span class="cell l1"></span><span class="cell l2"></span><span class="cell l3"></span><span class="cell l4"></span><span>多</span>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><h2>模型汇总</h2><span class="sub" id="model-sub"></span></div>
+    <div style="overflow-x:auto"><table id="models"></table></div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><h2>请求日志</h2><span class="sub" id="log-sub"></span></div>
+    <div class="log-tools">
+      <label for="logAgent">Agent</label>
+      <select id="logAgent"><option value="all">全部</option></select>
+      <span class="sub">Trae 接口 / Codex 本地会话 / Claude 本地转录（保留近 7 天）</span>
+    </div>
+    <div class="log-scroll"><table id="logs"></table></div>
+    <div class="log-foot">
+      <button id="logPrev" type="button">上一页</button>
+      <span id="logPage">第 1 / 1 页</span>
+      <button id="logNext" type="button">下一页</button>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><h2>数据说明</h2></div>
+    <ul class="notes" id="notes"></ul>
+  </section>
+
+  <footer id="footer"></footer>
+</div>
+
+<div class="tip" id="tip"></div>
+<div class="modal" id="modal">
+  <div class="modal-box">
+    <div class="modal-head">
+      <h3 id="modal-title"></h3>
+      <button class="close" onclick="closeModal()">关闭</button>
+    </div>
+    <div class="sum" id="modal-sum"></div>
+    <div id="modal-body"></div>
+  </div>
+</div>
+
+<div class="modal" id="priceModal">
+  <div class="modal-box" style="max-width:520px">
+    <div class="modal-head">
+      <h3 id="price-title">设置模型价格</h3>
+      <button class="close" onclick="closePrice()">关闭</button>
+    </div>
+    <div class="sub" id="price-hint" style="margin-bottom:12px"></div>
+    <div class="price-grid">
+      <label>输入（USD / 1M）<input type="number" id="pInp" step="0.001" min="0"></label>
+      <label>输出（USD / 1M）<input type="number" id="pOut" step="0.001" min="0"></label>
+      <label>缓存读（USD / 1M）<input type="number" id="pCr" step="0.001" min="0"></label>
+      <label>缓存写（USD / 1M）<input type="number" id="pCc" step="0.001" min="0"></label>
+    </div>
+    <div class="log-foot" style="justify-content:flex-start;margin-top:14px">
+      <button id="priceSave" type="button">保存并重算</button>
+      <button id="priceRemove" type="button">删除自定义价</button>
+      <span class="sub" id="price-status"></span>
+    </div>
+  </div>
+</div>
+
+<script>
+let DATA = /*__DATA__*/;
+const AGENT_COLORS = { Trae:'#bc8cff', Codex:'#3fb950', Claude:'#58a6ff', dsh:'#d29922' };
+let META = (DATA && DATA.meta) || {};
+let DAYS = (DATA && DATA.days) || {};
+let ORDER = (META.agent_order && META.agent_order.length) ? META.agent_order : ['Trae','Codex','Claude','dsh'];
+let LOGS = (DATA && DATA.logs) || [];
+let state = { filter: 'all', range: 'today', from: null, to: null };
+
+const fromEl = document.getElementById('dateFrom');
+const toEl = document.getElementById('dateTo');
+const LOG_PAGE_SIZE = 10;
+const logState = { agent: 'all', page: 1 };
+
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function num(n){ return Number(n || 0).toLocaleString('zh-CN'); }
+function compact(n){
+  n = Number(n || 0);
+  if (n >= 1e9) return (n/1e9).toFixed(2) + 'B';
+  if (n >= 1e6) return (n/1e6).toFixed(2) + 'M';
+  if (n >= 1e3) return (n/1e3).toFixed(1) + 'K';
+  return String(n);
+}
+function money(n){ return '$' + Number(n || 0).toFixed(2); }
+function cny(n){ return '¥' + Number(n || 0).toFixed(2); }
+function colorOf(a){ return AGENT_COLORS[a] || '#8b949e'; }
+function dayKey(d){ return d.toISOString().slice(0, 10); }
+function parseDay(s){ const p = String(s).split('-'); return new Date(Date.UTC(+p[0], +p[1]-1, +p[2])); }
+function todayKey(){
+  const t = new Date(Date.now() + 8*3600*1000);
+  return t.getUTCFullYear() + '-' + String(t.getUTCMonth()+1).padStart(2,'0') + '-' + String(t.getUTCDate()).padStart(2,'0');
+}
+function maxDay(){ return META.end_date || todayKey(); }
+function metricOf(day, filter){
+  if (!day) return 0;
+  if (filter === 'all') return Number(day.tokens || 0);
+  const a = day.agents && day.agents[filter];
+  if (!a) return 0;
+  return filter === 'Trae' ? Number(a.credits || 0) : Number(a.tokens || 0);
+}
+function dayInRange(k){
+  if (state.from && k < state.from) return false;
+  if (state.to && k > state.to) return false;
+  return true;
+}
+
+/* ---------- 顶部时间切换 ---------- */
+function startForDays(n){
+  const end = parseDay(maxDay());
+  const st = new Date(end);
+  st.setUTCDate(st.getUTCDate() - (n - 1));
+  let sk = dayKey(st);
+  if (META.start_date && sk < META.start_date) sk = META.start_date;
+  return sk;
+}
+function syncRangeUi(){
+  fromEl.min = META.start_date || '';
+  fromEl.max = maxDay();
+  toEl.min = META.start_date || '';
+  toEl.max = maxDay();
+  fromEl.value = state.from || '';
+  toEl.value = state.to || '';
+  Array.prototype.forEach.call(document.querySelectorAll('#rangeSeg button'), function(b){
+    b.classList.toggle('active', b.getAttribute('data-r') === state.range);
+  });
+  document.getElementById('rangeInfo').textContent = rangeSummary();
+}
+function selectRange(r){
+  state.range = r;
+  if (r === 'today') { state.from = maxDay(); state.to = maxDay(); }
+  else if (r === 'all') { state.from = META.start_date || null; state.to = META.end_date || null; }
+  else if (r !== 'custom') {
+    const n = parseInt(r, 10);
+    state.from = startForDays(n);
+    state.to = maxDay();
+  }
+  syncRangeUi();
+  renderAll();
+}
+Array.prototype.forEach.call(document.querySelectorAll('#rangeSeg button'), function(btn){
+  btn.onclick = function(){ selectRange(btn.getAttribute('data-r')); };
+});
+fromEl.onchange = function(){
+  state.from = fromEl.value || null;
+  if (state.from && state.to && state.from > state.to) state.to = state.from;
+  state.range = 'custom';
+  syncRangeUi();
+  renderAll();
+};
+toEl.onchange = function(){
+  state.to = toEl.value || null;
+  if (state.from && state.to && state.to < state.from) state.from = state.to;
+  state.range = 'custom';
+  syncRangeUi();
+  renderAll();
+};
+
+/* ---------- 汇总 ---------- */
+function rangeTotals(){
+  let days = 0, tokens = 0, requests = 0, usd = 0, credits = 0, cnySum = 0, cacheRead = 0, cachePrompt = 0;
+  Object.keys(DAYS).forEach(function(k){
+    if (!dayInRange(k)) return;
+    const d = DAYS[k] || {};
+    if (Number(d.tokens || 0) || Number(d.requests || 0) || Number(d.credits || 0)) days++;
+    tokens += Number(d.tokens || 0);
+    requests += Number(d.requests || 0);
+    usd += Number(d.cost_usd || 0);
+    credits += Number(d.credits || 0);
+    cnySum += Number(d.cost_cny || 0);
+    const agents = d.agents || {};
+    Object.keys(agents).forEach(function(a){
+      const x = agents[a] || {};
+      if (x.prompt_base != null) {
+        cacheRead += Number(x.cache_read || 0);
+        cachePrompt += Number(x.prompt_base || 0);
+      }
+    });
+  });
+  return { days:days, tokens:tokens, requests:requests, usd:usd, credits:credits, cnySum:cnySum, cacheRead:cacheRead, cachePrompt:cachePrompt };
+}
+function rangeSummary(){
+  const t = rangeTotals();
+  const parts = [(state.from || '') + ' – ' + (state.to || ''), t.days + ' 天有记录'];
+  return parts.join(' · ');
+}
+
+function renderHeader(){
+  document.getElementById('range').textContent = META.start_date + ' – ' + META.end_date + ' · 共 ' + num(META.active_days) + ' 天有记录';
+  document.getElementById('generated').textContent = '生成于 ' + (META.generated_at || '-');
+  const el = document.getElementById('error');
+  if (META.last_error) {
+    el.style.display = 'block';
+    el.textContent = '部分数据源异常：' + META.last_error;
+  } else {
+    el.style.display = 'none';
+  }
+  document.getElementById('footer').innerHTML =
+    '数据源：Trae 接口 · cc-switch 汇总 · Codex 线程库 · 05#points tracker<br>' +
+    '请求日志：Trae 接口 / Codex 会话 / Claude 转录（近 7 天）<br>' +
+    '本地只读，不上传任何数据 · 自动增量更新（有新请求即刷新），也可手动点“刷新数据”';
+}
+
+function renderCards(){
+  const t = rangeTotals();
+  const hitRate = t.cachePrompt > 0 ? (t.cacheRead / t.cachePrompt * 100).toFixed(1) + '%' : '—';
+  const cards = [
+    ['总 Token', compact(t.tokens), num(t.tokens) + ' · ' + num(t.days) + ' 天'],
+    ['总请求', num(t.requests), '当前区间累计'],
+    ['总成本', money(t.usd), t.cnySum > 0 ? ('Trae ' + cny(t.cnySum) + ' 另计') : 'Claude / Codex 按模型计价'],
+    ['Trae 积分', num(t.credits), t.cnySum > 0 ? cny(t.cnySum) : '积分消耗'],
+    ['缓存命中率', hitRate, t.cachePrompt > 0 ? ('缓存读 ' + compact(t.cacheRead) + ' · 提示 ' + compact(t.cachePrompt)) : '暂无缓存统计']
+  ];
+  document.getElementById('cards').innerHTML = cards.map(function(c){
+    return '<div class="card"><div class="label">' + c[0] + '</div><div class="value">' + c[1] + '</div><div class="hint">' + c[2] + '</div></div>';
+  }).join('');
+}
+
+/* ---------- 每日用量 ---------- */
+function renderChips(){
+  const items = [['all','全部']].concat(ORDER.map(function(a){ return [a, a]; }));
+  document.getElementById('chips').innerHTML = items.map(function(it){
+    return '<button class="chip' + (state.filter === it[0] ? ' active' : '') + '" data-f="' + it[0] + '">' + it[1] + '</button>';
+  }).join('');
+  Array.prototype.forEach.call(document.querySelectorAll('#chips .chip'), function(btn){
+    btn.onclick = function(){
+      state.filter = btn.getAttribute('data-f');
+      renderChips(); renderHeatmap(); renderModels();
+    };
+  });
+}
+
+function heatScore(day, maxTok, maxCre){
+  if (!day) return 0;
+  if (state.filter !== 'all') return metricOf(day, state.filter);
+  const t = maxTok ? Number(day.tokens || 0) / maxTok : 0;
+  const c = maxCre ? Number(day.credits || 0) / maxCre : 0;
+  return t + c;
+}
+
+function renderHeatmap(){
+  const start = parseDay(META.start_date);
+  const end = parseDay(maxDay());
+  const s = new Date(start); s.setUTCDate(s.getUTCDate() - s.getUTCDay());
+  const e = new Date(end); e.setUTCDate(e.getUTCDate() + (6 - e.getUTCDay()));
+  const weeks = Math.round((e - s) / 86400000 / 7) + 1;
+
+  let maxTok = 0, maxCre = 0;
+  Object.keys(DAYS).forEach(function(k){
+    maxTok = Math.max(maxTok, Number(DAYS[k].tokens || 0));
+    maxCre = Math.max(maxCre, Number(DAYS[k].credits || 0));
+  });
+  let max = 0;
+  Object.keys(DAYS).forEach(function(k){
+    const v = heatScore(DAYS[k], maxTok, maxCre);
+    if (v > max) max = v;
+  });
+
+  const wrap = document.getElementById('weeks');
+  wrap.innerHTML = '';
+  for (let w = 0; w < weeks; w++) {
+    const col = document.createElement('div');
+    col.className = 'week';
+    for (let d = 0; d < 7; d++) {
+      const dt = new Date(s);
+      dt.setUTCDate(s.getUTCDate() + w*7 + d);
+      const key = dayKey(dt);
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      if (key < META.start_date || key > maxDay()) {
+        cell.className += ' out';
+      } else {
+        const day = DAYS[key];
+        const v = heatScore(day, maxTok, maxCre);
+        let lv = 0;
+        if (v > 0) {
+          if (v >= max * 0.75) lv = 4;
+          else if (v >= max * 0.5) lv = 3;
+          else if (v >= max * 0.25) lv = 2;
+          else lv = 1;
+        }
+        cell.className += ' in l' + lv;
+        if (dayInRange(key)) cell.className += ' sel';
+        cell.setAttribute('data-date', key);
+        cell.onmouseenter = function(ev){ showTip(ev, key); };
+        cell.onmousemove = function(ev){ moveTip(ev); };
+        cell.onmouseleave = hideTip;
+        cell.onclick = function(){ openDay(key); };
+      }
+      col.appendChild(cell);
+    }
+    wrap.appendChild(col);
+  }
+}
+
+function showTip(ev, key){
+  const day = DAYS[key];
+  const tip = document.getElementById('tip');
+  if (!day) {
+    tip.innerHTML = '<b>' + key + '</b><br><span class="muted">无记录</span>';
+  } else {
+    const parts = ['<b>' + key + '</b>'];
+    if (day.tokens) parts.push('Token ' + num(day.tokens) + ' · 请求 ' + num(day.requests));
+    if (day.credits) parts.push('Trae ' + num(day.credits) + ' 积分 / ' + cny(day.cost_cny));
+    if (day.cost_usd) parts.push('Claude/Codex ' + money(day.cost_usd));
+    tip.innerHTML = parts.join('<br>');
+  }
+  tip.style.display = 'block';
+  moveTip(ev);
+}
+function moveTip(ev){
+  const tip = document.getElementById('tip');
+  let x = ev.clientX + 14, y = ev.clientY + 14;
+  const r = tip.getBoundingClientRect();
+  if (x + r.width > window.innerWidth - 8) x = ev.clientX - r.width - 12;
+  if (y + r.height > window.innerHeight - 8) y = ev.clientY - r.height - 12;
+  tip.style.left = x + 'px'; tip.style.top = y + 'px';
+}
+function hideTip(){ document.getElementById('tip').style.display = 'none'; }
+
+/* ---------- 模型汇总 ---------- */
+function collectModels(){
+  const map = new Map();
+  Object.keys(DAYS).forEach(function(k){
+    if (!dayInRange(k)) return;
+    const list = DAYS[k].models || [];
+    list.forEach(function(m){
+      const key = m.agent + '|' + m.model;
+      if (!map.has(key)) map.set(key, { agent:m.agent, model:m.model, tokens:0, requests:0, cost_usd:0, credits:0, cost_cny:0, estimated:false, cost_estimated:false });
+      const x = map.get(key);
+      x.tokens += Number(m.tokens || 0);
+      x.requests += Number(m.requests || 0);
+      x.cost_usd += Number(m.cost_usd || 0);
+      x.credits += Number(m.credits || 0);
+      x.cost_cny += Number(m.cost_cny || 0);
+      if (m.estimated) x.estimated = true;
+      if (m.cost_estimated) x.cost_estimated = true;
+    });
+  });
+  let arr = Array.from(map.values());
+  if (state.filter !== 'all') arr = arr.filter(function(x){ return x.agent === state.filter; });
+  if (state.filter === 'all') {
+    const tok = arr.filter(function(x){ return x.agent !== 'Trae'; }).sort(function(a,b){ return b.tokens - a.tokens; });
+    const tr = arr.filter(function(x){ return x.agent === 'Trae'; }).sort(function(a,b){ return b.credits - a.credits; });
+    arr = tok.concat(tr);
+  } else if (state.filter === 'Trae') {
+    arr.sort(function(a,b){ return b.credits - a.credits; });
+  } else {
+    arr.sort(function(a,b){ return b.tokens - a.tokens; });
+  }
+  return arr;
+}
+
+function renderModels(){
+  const arr = collectModels();
+  const maxTokens = arr.reduce(function(m,x){ return Math.max(m, x.agent === 'Trae' ? 0 : Number(x.tokens || 0)); }, 0);
+  const maxCredits = arr.reduce(function(m,x){ return Math.max(m, x.agent === 'Trae' ? Number(x.credits || 0) : 0); }, 0);
+  const table = document.getElementById('models');
+  if (!arr.length) {
+    table.innerHTML = '<tr><td class="muted">当前区间暂无数据</td></tr>';
+    document.getElementById('model-sub').textContent = '';
+    return;
+  }
+  document.getElementById('model-sub').textContent = arr.length + ' 个模型 · 可点右侧“定价”改单价';
+  window.__modelRows = arr;
+  const head = '<tr><th>Agent</th><th>模型</th><th class="num">Token</th><th class="num">请求</th><th class="num">成本</th><th class="num">积分 / ¥</th><th>占比</th><th></th></tr>';
+  const rows = arr.map(function(x, idx){
+    const isTrae = x.agent === 'Trae';
+    const base = isTrae ? maxCredits : maxTokens;
+    const v = isTrae ? x.credits : x.tokens;
+    const w = base ? Math.max(2, Math.round(v / base * 100)) : 0;
+    const barColor = isTrae ? '#bc8cff' : '#58a6ff';
+    let costCell = '—';
+    if (!isTrae) {
+      costCell = x.cost_usd ? money(x.cost_usd) : '—';
+      if (x.cost_usd && x.cost_estimated) costCell += '<span class="badge est">估算</span>';
+    }
+    return '<tr><td><span class="dot" style="background:' + colorOf(x.agent) + '"></span>' + esc(x.agent) + '</td>' +
+      '<td>' + esc(x.model) + (x.estimated ? '<span class="badge">线程级</span>' : '') + '</td>' +
+      '<td class="num">' + (isTrae ? '—' : num(x.tokens)) + '</td>' +
+      '<td class="num">' + num(x.requests) + '</td>' +
+      '<td class="num">' + costCell + '</td>' +
+      '<td class="num">' + (isTrae ? num(x.credits) + ' / ' + cny(x.cost_cny) : '—') + '</td>' +
+      '<td><div class="bar"><i style="width:' + w + '%;background:' + barColor + '"></i></div></td>' +
+      '<td>' + (isTrae ? '' : '<button class="row-action" onclick="openPrice(' + idx + ')">定价</button>') + '</td></tr>';
+  }).join('');
+  table.innerHTML = head + rows;
+}
+
+/* ---------- 自定义定价 ---------- */
+function priceOf(model){
+  const key = String(model || '').trim().toLowerCase();
+  const table = META.prices || null;
+  if (!key || !table) return null;
+  const models = table.models || {};
+  if (models[key]) return { price: models[key], basis: 'exact', label: key };
+  let best = null;
+  let bestKey = '';
+  Object.keys(models).forEach(function(k){
+    if (key.indexOf(k) === 0 && k.length > bestKey.length) { best = models[k]; bestKey = k; }
+  });
+  if (best) return { price: best, basis: 'prefix', label: bestKey };
+  const families = table.families || {};
+  const tokens = key.split(/[-_./\s]+/);
+  for (let i = 0; i < tokens.length; i++) {
+    if (families[tokens[i]]) return { price: families[tokens[i]], basis: 'family', label: tokens[i] };
+  }
+  return { price: table.default || { inp: 0, out: 0, cr: 0, cc: 0 }, basis: 'default', label: '默认档' };
+}
+
+function openPrice(idx){
+  const x = (window.__modelRows || [])[idx];
+  if (!x) return;
+  const info = priceOf(x.model);
+  const p = (info && info.price) || { inp: 0, out: 0, cr: 0, cc: 0 };
+  let basisText = '未知（无价格表）';
+  if (info) {
+    if (info.basis === 'exact') basisText = '已配置精确单价';
+    else if (info.basis === 'prefix') basisText = '按前缀 ' + info.label + ' 匹配';
+    else if (info.basis === 'family') basisText = '按 ' + info.label + ' 档估算';
+    else basisText = '按默认档估算';
+  }
+  document.getElementById('price-title').textContent = '定价：' + x.model;
+  document.getElementById('price-hint').textContent = '当前' + basisText + ' · 保存后写入 prices.json 并立即重算成本';
+  document.getElementById('pInp').value = p.inp;
+  document.getElementById('pOut').value = p.out;
+  document.getElementById('pCr').value = p.cr;
+  document.getElementById('pCc').value = p.cc;
+  document.getElementById('price-status').textContent = '';
+  window.__priceModel = x.model;
+  document.getElementById('priceModal').classList.add('show');
+}
+function closePrice(){ document.getElementById('priceModal').classList.remove('show'); }
+
+function submitPrice(remove){
+  const model = window.__priceModel;
+  const status = document.getElementById('price-status');
+  if (!model || !status) return;
+  const inp = Number(document.getElementById('pInp').value) || 0;
+  const out = Number(document.getElementById('pOut').value) || 0;
+  const cr = Number(document.getElementById('pCr').value) || 0;
+  const cc = Number(document.getElementById('pCc').value) || 0;
+  if (!remove && !(inp >= 0 && out >= 0)) { status.textContent = '请填写有效价格'; return; }
+  if (vscodeApi) {
+    vscodeApi.postMessage({ type: 'setPrice', model: model, inp: inp, out: out, cr: cr, cc: cc, remove: !!remove });
+    status.textContent = '已提交，正在重算…';
+    return;
+  }
+  if (location.protocol === 'http:' || location.protocol === 'https:') {
+    const q = '?model=' + encodeURIComponent(model) + '&inp=' + inp + '&out=' + out + '&cr=' + cr + '&cc=' + cc + (remove ? '&remove=1' : '');
+    status.textContent = '正在保存…';
+    fetch('/api/price' + q, { cache: 'no-store' })
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        if (j && j.ok) {
+          status.textContent = '已保存，正在重算…';
+          setTimeout(closePrice, 1200);
+        } else {
+          status.textContent = '保存失败：' + ((j && j.message) || '未知错误');
+        }
+      })
+      .catch(function(err){ status.textContent = '保存失败：' + err.message; });
+    return;
+  }
+  status.textContent = '当前是离线页面，无法写入 prices.json，请在扩展或本地看板里改价';
+}
+document.getElementById('priceSave').onclick = function(){ submitPrice(false); };
+document.getElementById('priceRemove').onclick = function(){ submitPrice(true); };
+document.getElementById('priceModal').addEventListener('click', function(e){ if (e.target.id === 'priceModal') closePrice(); });
+
+function renderNotes(){
+  const el = document.getElementById('notes');
+  const notes = (META.notes || []).slice();
+  if (META.trae_generated_at && !notes.some(function(s){ return s.indexOf('Trae 数据') >= 0; })) {
+    notes.push('Trae 数据来自 05#points tracker（生成于 ' + META.trae_generated_at + '）。');
+  }
+  el.innerHTML = notes.map(function(n){ return '<li>' + esc(n) + '</li>'; }).join('') || '<li>暂无说明</li>';
+}
+
+/* ---------- 单日详情 ---------- */
+function openDay(key){
+  const day = DAYS[key];
+  const title = document.getElementById('modal-title');
+  const sum = document.getElementById('modal-sum');
+  const body = document.getElementById('modal-body');
+  title.textContent = key + (day ? '' : ' · 无记录');
+  if (!day) {
+    sum.innerHTML = '';
+    body.innerHTML = '<p class="muted">这一天没有任何数据源记录。</p>';
+  } else {
+    let dcr = 0, dcp = 0;
+    Object.keys(day.agents || {}).forEach(function(k){
+      const x = day.agents[k] || {};
+      if (x.prompt_base != null) { dcr += Number(x.cache_read || 0); dcp += Number(x.prompt_base || 0); }
+    });
+    let sumHtml = '<span>Token <b>' + num(day.tokens) + '</b></span>' +
+      '<span>请求 <b>' + num(day.requests) + '</b></span>' +
+      '<span>美元成本 <b>' + money(day.cost_usd) + '</b></span>' +
+      '<span>Trae <b>' + num(day.credits) + ' 积分 / ' + cny(day.cost_cny) + '</b></span>';
+    if (dcp > 0) { sumHtml += '<span>缓存命中 <b>' + (dcr / dcp * 100).toFixed(1) + '%</b></span>'; }
+    sum.innerHTML = sumHtml;
+    const agents = day.agents || {};
+    const arows = ORDER.filter(function(a){ return agents[a]; }).map(function(a){
+      const x = agents[a];
+      const src = (x.sources || []).join(', ');
+      return '<tr><td><span class="dot" style="background:' + colorOf(a) + '"></span>' + esc(a) + (x.estimated ? '<span class="badge">估算</span>' : '') + '</td>' +
+        '<td class="num">' + (x.tokens == null ? '—' : num(x.tokens)) + '</td>' +
+        '<td class="num">' + (x.input == null ? '—' : num(x.input)) + '</td>' +
+        '<td class="num">' + (x.output == null ? '—' : num(x.output)) + '</td>' +
+        '<td class="num">' + (x.cache_read == null ? '—' : num(x.cache_read)) + '</td>' +
+        '<td class="num">' + num(x.requests) + '</td>' +
+        '<td class="num">' + (x.cost_usd == null ? '—' : money(x.cost_usd) + (x.cost_estimated ? '<span class="badge est">估算</span>' : '')) + '</td>' +
+        '<td class="num">' + (x.credits == null ? '—' : num(x.credits) + ' / ' + cny(x.cost_cny)) + '</td>' +
+        '<td class="muted">' + esc(src) + '</td></tr>';
+    }).join('');
+    const mrows = (day.models || []).slice().sort(function(p,q){ return Number(q.tokens || q.credits || 0) - Number(p.tokens || p.credits || 0); }).map(function(m){
+      let c = '—';
+      if (m.cost_usd != null) c = money(m.cost_usd) + (m.cost_estimated ? '<span class="badge est">估算</span>' : '');
+      else if (m.credits != null) c = num(m.credits) + ' / ' + cny(m.cost_cny);
+      return '<tr><td>' + esc(m.agent) + '</td><td>' + esc(m.model) + (m.estimated ? '<span class="badge">估算</span>' : '') + '</td>' +
+        '<td class="num">' + (m.tokens == null ? '—' : num(m.tokens)) + '</td>' +
+        '<td class="num">' + num(m.requests) + '</td>' +
+        '<td class="num">' + c + '</td></tr>';
+    }).join('');
+    body.innerHTML =
+      '<h3 style="font-size:13px;color:var(--head);margin:14px 0 8px">按 Agent</h3>' +
+      '<div style="overflow-x:auto"><table><tr><th>Agent</th><th class="num">Token</th><th class="num">输入</th><th class="num">输出</th><th class="num">缓存读</th><th class="num">请求</th><th class="num">美元</th><th class="num">积分/¥</th><th>来源</th></tr>' + arows + '</table></div>' +
+      '<h3 style="font-size:13px;color:var(--head);margin:16px 0 8px">按模型</h3>' +
+      '<div style="overflow-x:auto"><table><tr><th>Agent</th><th>模型</th><th class="num">Token</th><th class="num">请求</th><th class="num">成本</th></tr>' + mrows + '</table></div>';
+  }
+  document.getElementById('modal').classList.add('show');
+}
+function closeModal(){ document.getElementById('modal').classList.remove('show'); }
+document.getElementById('modal').addEventListener('click', function(e){ if (e.target.id === 'modal') closeModal(); });
+document.addEventListener('keydown', function(e){ if (e.key === 'Escape') { closeModal(); closePrice(); } });
+
+/* ---------- 请求日志 ---------- */
+function initLogAgent(){
+  const sel = document.getElementById('logAgent');
+  const names = [];
+  LOGS.forEach(function(l){
+    if (names.indexOf(l.agent) < 0) names.push(l.agent);
+  });
+  names.sort(function(a, b){
+    const ia = ORDER.indexOf(a), ib = ORDER.indexOf(b);
+    if (ia >= 0 && ib >= 0) return ia - ib;
+    if (ia >= 0) return -1;
+    if (ib >= 0) return 1;
+    return String(a).localeCompare(String(b));
+  });
+  if (logState.agent !== 'all' && names.indexOf(logState.agent) < 0) logState.agent = 'all';
+  sel.innerHTML = '<option value="all">全部</option>' + names.map(function(a){
+    return '<option value="' + esc(a) + '">' + esc(a) + '</option>';
+  }).join('');
+  sel.value = logState.agent;
+  sel.onchange = function(){ logState.agent = sel.value; logState.page = 1; renderLogs(); };
+}
+
+function fmtLogCost(l){
+  if (l.cost_cny != null) return cny(l.cost_cny);
+  if (l.cost_usd != null) return '$' + Number(l.cost_usd || 0).toFixed(4) + (l.cost_basis === 'family' || l.cost_basis === 'default' ? '<span class="badge est">估</span>' : '');
+  return '—';
+}
+
+function renderLogs(){
+  const table = document.getElementById('logs');
+  const sub = document.getElementById('log-sub');
+  const list = LOGS.filter(function(l){
+    if (logState.agent !== 'all' && l.agent !== logState.agent) return false;
+    const d = String(l.time || '').slice(0, 10);
+    if (state.from && d && d < state.from) return false;
+    if (state.to && d && d > state.to) return false;
+    return true;
+  });
+  const pages = Math.max(1, Math.ceil(list.length / LOG_PAGE_SIZE));
+  if (logState.page > pages) logState.page = pages;
+  if (logState.page < 1) logState.page = 1;
+  const start = (logState.page - 1) * LOG_PAGE_SIZE;
+  const rows = list.slice(start, start + LOG_PAGE_SIZE);
+  sub.textContent = '当前区间 · ' + list.length + ' 条';
+  const head = '<tr><th>时间</th><th>Agent</th><th>模型</th><th>任务</th><th class="num">Token</th><th class="num">积分</th><th class="num">成本</th><th class="num">延迟</th></tr>';
+  const body = rows.map(function(l){
+    return '<tr><td class="muted">' + esc(l.time || '—') + '</td>' +
+      '<td><span class="dot" style="background:' + colorOf(l.agent) + '"></span>' + esc(l.agent) + '</td>' +
+      '<td>' + esc(l.model || '—') + '</td>' +
+      '<td><div class="task" title="' + esc(l.task || '') + '">' + esc(l.task || '—') + '</div></td>' +
+      '<td class="num">' + (l.tokens == null ? '—' : num(l.tokens)) + '</td>' +
+      '<td class="num">' + (l.credits == null ? '—' : Number(l.credits).toFixed(2)) + '</td>' +
+      '<td class="num">' + fmtLogCost(l) + '</td>' +
+      '<td class="num">' + (l.latency_ms == null ? '—' : num(l.latency_ms) + ' ms') + '</td></tr>';
+  }).join('');
+  table.innerHTML = head + (body || '<tr><td colspan="8" class="muted">当前区间暂无日志</td></tr>');
+  document.getElementById('logPage').textContent = '第 ' + logState.page + ' / ' + pages + ' 页';
+  document.getElementById('logPrev').disabled = logState.page <= 1;
+  document.getElementById('logNext').disabled = logState.page >= pages;
+}
+
+document.getElementById('logPrev').onclick = function(){
+  if (logState.page > 1) { logState.page--; renderLogs(); }
+};
+document.getElementById('logNext').onclick = function(){
+  logState.page++; renderLogs();
+};
+
+/* ---------- 渲染全部 ---------- */
+function renderAll(){
+  renderHeader();
+  syncRangeUi();
+  renderCards();
+  renderChips();
+  renderHeatmap();
+  renderModels();
+  renderLogs();
+  renderNotes();
+}
+
+/* ---------- 主题 ---------- */
+function applyTheme(t){
+  document.documentElement.setAttribute('data-theme', t);
+  try { localStorage.setItem('tt-theme', t); } catch (e) { }
+  var btn = document.getElementById('themeBtn');
+  if (btn) btn.textContent = t === 'light' ? '深色' : '浅色';
+}
+document.getElementById('themeBtn').onclick = function(){
+  applyTheme(document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light');
+};
+applyTheme(document.documentElement.getAttribute('data-theme') || 'dark');
+
+/* ---------- 刷新数据 ---------- */
+var vscodeApi = null;
+try { if (typeof acquireVsCodeApi === 'function') vscodeApi = acquireVsCodeApi(); } catch (e) { }
+function setRefreshing(on){
+  var btn = document.getElementById('refreshBtn');
+  if (!btn) return;
+  btn.disabled = on;
+  btn.textContent = on ? '刷新中…' : '刷新数据';
+}
+document.getElementById('refreshBtn').onclick = function(){
+  if (vscodeApi) {
+    setRefreshing(true);
+    vscodeApi.postMessage({ type: 'refresh' });
+    return;
+  }
+  if (location.protocol === 'http:' || location.protocol === 'https:') {
+    setRefreshing(true);
+    fetch('/api/refresh', { cache: 'no-store' })
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        if (j && j.ok) { location.reload(); return; }
+        setRefreshing(false);
+        alert('刷新失败：' + ((j && j.message) || '未知错误'));
+      })
+      .catch(function(err){
+        setRefreshing(false);
+        alert('刷新失败：' + err.message + '\n请从桌面按钮重新打开看板。');
+      });
+    return;
+  }
+  alert('当前是离线页面，无法自动刷新。请重新从桌面按钮打开看板。');
+};
+
+/* ---------- 数据热更新：有新数据就地替换，不重载页面 ---------- */
+function applyData(next){
+  if (!next || !next.meta) return;
+  DATA = next;
+  META = next.meta || {};
+  DAYS = next.days || {};
+  if (META.agent_order && META.agent_order.length) ORDER = META.agent_order;
+  LOGS = next.logs || [];
+  if (state.range !== 'custom') {
+    state.range = state.range || 'today';
+    if (state.range === 'today') { state.from = maxDay(); state.to = maxDay(); }
+    else if (state.range === 'all') { state.from = META.start_date || null; state.to = META.end_date || null; }
+    else {
+      const n = parseInt(state.range, 10);
+      if (!isNaN(n)) { state.from = startForDays(n); state.to = maxDay(); }
+    }
+  } else {
+    if (META.start_date && state.from && state.from < META.start_date) state.from = META.start_date;
+    if (state.to && state.to > maxDay()) state.to = maxDay();
+  }
+  initLogAgent();
+  renderAll();
+  setRefreshing(false);
+}
+
+window.addEventListener('message', function(e){
+  var m = e.data || {};
+  if (m.type === 'data' && typeof m.raw === 'string') {
+    try { applyData(JSON.parse(m.raw)); } catch (err) { }
+    return;
+  }
+  if (m.type === 'refresh-error') {
+    setRefreshing(false);
+    alert('刷新失败：' + (m.message || '未知错误'));
+    return;
+  }
+  if (m.type === 'price-saved') {
+    var st = document.getElementById('price-status');
+    if (st) st.textContent = '已保存，正在重算…';
+    setTimeout(closePrice, 1200);
+    return;
+  }
+  if (m.type === 'price-error') {
+    var st2 = document.getElementById('price-status');
+    if (st2) st2.textContent = '保存失败：' + (m.message || '未知错误');
+  }
+});
+
+var liveTimer = null;
+if (!vscodeApi && (location.protocol === 'http:' || location.protocol === 'https:')) {
+  var dataVersion = null;
+  liveTimer = setInterval(function(){
+    if (document.hidden) return;
+    fetch('/api/version', { cache: 'no-store' })
+      .then(function(r){ return r.text(); })
+      .then(function(v){
+        v = String(v || '').trim();
+        if (!v) return;
+        if (dataVersion === null) { dataVersion = v; return; }
+        if (v === dataVersion) return;
+        dataVersion = v;
+        return fetch('/api/data', { cache: 'no-store' })
+          .then(function(r){ return r.text(); })
+          .then(function(t){
+            try { applyData(JSON.parse(t)); } catch (err) { }
+          });
+      })
+      .catch(function(){ });
+  }, 5000);
+}
+
+/* ---------- 启动 ---------- */
+initLogAgent();
+state.range = 'today';
+state.from = maxDay();
+state.to = maxDay();
+renderAll();
+</script>
+</body>
+</html>

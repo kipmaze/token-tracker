@@ -1,0 +1,72 @@
+{
+  "name": "token-tracker",
+  "displayName": "Token Tracker",
+  "description": "在 Trae 内查看本机所有 agent 的 token 用量：右侧栏看板与状态栏今日 token",
+  "version": "0.1.0",
+  "publisher": "local",
+  "engines": {
+    "vscode": "^1.98.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished",
+    "onView:tokenTrackerView"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "secondarySidebar": [
+        {
+          "id": "tokenTrackerContainer",
+          "title": "Token",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "tokenTrackerContainer": [
+        {
+          "type": "webview",
+          "id": "tokenTrackerView",
+          "name": "Token 看板"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "tokenTracker.open",
+        "title": "Token Tracker: 打开看板"
+      },
+      {
+        "command": "tokenTracker.openSidebar",
+        "title": "Token Tracker: 在右侧栏打开"
+      },
+      {
+        "command": "tokenTracker.refresh",
+        "title": "Token Tracker: 刷新数据",
+        "icon": "$(refresh)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "tokenTracker.refresh",
+          "when": "view == tokenTrackerView",
+          "group": "navigation"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Token Tracker",
+      "properties": {
+        "tokenTracker.dataDir": {
+          "type": "string",
+          "default": "",
+          "description": "存放 data.json、run.ps1 与 template.html 的目录；留空则使用安装扩展时记录的目录（root.txt）"
+        }
+      }
+    }
+  }
+}
