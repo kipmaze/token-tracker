@@ -86,13 +86,17 @@
 
 ## 数据与隐私
 
-- 只读取本机文件：`~/.codex/sessions`、`~/.claude/projects`、`~/.cc-switch/cc-switch.db`、`~/.codex/state_5.sqlite`，以及 Trae 积分看板的 `data.json`。
-- 不上传任何数据，不写入任何外部服务。
+- 默认只读本机文件：`~/.codex/sessions`、`~/.claude/projects`、`~/.cc-switch/cc-switch.db`、`~/.codex/state_5.sqlite`，以及 Trae 积分看板的 `data.json`。
+- **一个例外**：Trae 积分的兜底接口。当 points tracker 的 `data.json` 缺失或读取失败时，`providers/trae.ps1` 会从本机 `%APPDATA%\Trae CN\User\globalStorage\storage.json` 取出 Trae 登录态，用其中的 token 向 `https://api.trae.cn/trae/api/v1/pay/query_user_usage_group_by_session` 发起**只读**查询，以拿到按会话聚合的积分与金额。
+  - 该请求只携带登录 token 和时间范围 / 分页参数，不上传会话内容、日志或已采集的统计数据；返回结果只写入本机的 `data.json`。
+  - 想完全离线：保证 points tracker 的 `data.json` 可用（或用 `-Trae05Data` 指向它），代码就不会走接口。
+- 除上述兜底查询外不访问网络，不写入任何第三方服务。
 - 仓库不包含个人用量数据、日志、界面配置与打包产物。
 
 ## 已知限制
 
 - Trae 的 Token / 积分依赖 points tracker 汇总，没有 05 时该列显示为 0。
+- **0 不等于没花费**：Trae 相关数字来自 points tracker 的 `data.json` 或上面提到的兜底接口。两者都拿不到数据（未安装 05、未登录 Trae、接口返回空）时会显示 0，这只表示「没取到数据」；接口报错时看板顶部会出现数据源异常提示，接口返回空则不会报错，需要自己留意。
 - cc-switch、Codex 线程库、Claude 转录均为本地非公开数据格式，客户端升级后可能需要适配。
 - 未收录模型的成本是估算值，精确账单请以官方后台为准。
 
