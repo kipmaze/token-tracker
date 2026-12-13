@@ -1,4 +1,4 @@
-# Trae Token Tracker
+# Token Tracker
 
 汇总本机多个 AI 编码 Agent 的 Token 用量与花费：Trae（积分）、Codex、Claude 统一进一个看板，支持按今天 / 近 7 天 / 近 30 天 / 全部切换，附带模型级成本、缓存命中率与请求日志。
 
