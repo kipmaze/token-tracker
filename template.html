@@ -361,7 +361,9 @@ function rangeTotals(){
     if (!dayInRange(k)) return;
     const d = DAYS[k] || {};
     if (state.model !== 'all') {
-      const rows = (d.models || []).filter(function(m){ return m.model === state.model; });
+      const rows = (d.models || []).filter(function(m){
+        return m.model === state.model && (state.filter === 'all' || m.agent === state.filter);
+      });
       if (!rows.length) return;
       days++;
       rows.forEach(function(m){
@@ -375,6 +377,21 @@ function rangeTotals(){
           cachePrompt += Number(m.prompt_base || 0);
         }
       });
+      return;
+    }
+    if (state.filter !== 'all') {
+      const a = (d.agents || {})[state.filter];
+      if (!a) return;
+      if (Number(a.tokens || 0) || Number(a.requests || 0) || Number(a.credits || 0)) days++;
+      tokens += Number(a.tokens || 0);
+      requests += Number(a.requests || 0);
+      usd += Number(a.cost_usd || 0);
+      credits += Number(a.credits || 0);
+      cnySum += Number(a.cost_cny || 0);
+      if (a.prompt_base != null) {
+        cacheRead += Number(a.cache_read || 0);
+        cachePrompt += Number(a.prompt_base || 0);
+      }
       return;
     }
     if (Number(d.tokens || 0) || Number(d.requests || 0) || Number(d.credits || 0)) days++;
@@ -397,6 +414,7 @@ function rangeTotals(){
 function rangeSummary(){
   const t = rangeTotals();
   const parts = [(state.from || '') + ' – ' + (state.to || ''), t.days + ' 天有记录'];
+  if (state.filter !== 'all') parts.push(state.filter);
   if (state.model !== 'all') parts.push('模型 ' + state.model);
   return parts.join(' · ');
 }
@@ -420,10 +438,11 @@ function renderHeader(){
 function renderCards(){
   const t = rangeTotals();
   const hitRate = t.cachePrompt > 0 ? (t.cacheRead / t.cachePrompt * 100).toFixed(1) + '%' : '—';
+  const isTrae = state.filter === 'Trae';
   const cards = [
-    ['总 Token', compact(t.tokens), num(t.tokens) + ' · ' + num(t.days) + ' 天'],
+    ['总 Token', compact(t.tokens), num(t.tokens) + ' · ' + num(t.days) + ' 天' + (isTrae ? '（Trae 不统计 Token）' : '')],
     ['总请求', num(t.requests), '当前区间累计'],
-    ['总成本', money(t.usd), t.cnySum > 0 ? ('Trae ' + cny(t.cnySum) + ' 另计') : 'Claude / Codex 按模型计价'],
+    ['总成本', isTrae ? cny(t.cnySum) : money(t.usd), isTrae ? '按积分折算' : (!isTrae && t.cnySum > 0 ? ('Trae ' + cny(t.cnySum) + ' 另计') : 'Claude / Codex 按模型计价')],
     ['Trae 积分', num(t.credits), t.cnySum > 0 ? cny(t.cnySum) : '积分消耗'],
     ['缓存命中率', hitRate, t.cachePrompt > 0 ? ('缓存读 ' + compact(t.cacheRead) + ' · 提示 ' + compact(t.cachePrompt)) : '暂无缓存统计']
   ];
@@ -441,7 +460,11 @@ function renderChips(){
   Array.prototype.forEach.call(document.querySelectorAll('#chips .chip'), function(btn){
     btn.onclick = function(){
       state.filter = btn.getAttribute('data-f');
-      renderChips(); renderHeatmap(); renderModels();
+      if (state.model !== 'all') {
+        const still = collectModels().some(function(x){ return x.model === state.model; });
+        if (!still) state.model = 'all';
+      }
+      renderAll();
     };
   });
 }
@@ -529,6 +552,17 @@ function showTip(ev, key){
       if (tk) parts.push('Token ' + num(tk) + ' · 请求 ' + num(rq));
       if (cre) parts.push('Trae ' + num(cre) + ' 积分');
       if (usd) parts.push(money(usd));
+    }
+    tip.innerHTML = parts.join('<br>');
+  } else if (state.filter !== 'all') {
+    const a = (day.agents || {})[state.filter];
+    const parts = ['<b>' + key + '</b>', '<span class="muted">' + esc(state.filter) + '</span>'];
+    if (!a) {
+      parts.push('<span class="muted">当天没有该 Agent 的记录</span>');
+    } else {
+      if (a.tokens) parts.push('Token ' + num(a.tokens) + ' · 请求 ' + num(a.requests));
+      if (a.credits) parts.push('Trae ' + num(a.credits) + ' 积分 / ' + cny(a.cost_cny));
+      if (a.cost_usd) parts.push(money(a.cost_usd));
     }
     tip.innerHTML = parts.join('<br>');
   } else {
@@ -781,18 +815,31 @@ function openDay(key){
         '<div style="overflow-x:auto"><table><tr><th>Agent</th><th class="num">Token</th><th class="num">请求</th><th class="num">美元</th><th class="num">积分/¥</th></tr>' + arows + '</table></div>';
     }
   } else {
-    let dcr = 0, dcp = 0;
-    Object.keys(day.agents || {}).forEach(function(k){
-      const x = day.agents[k] || {};
+    const agentsAll = day.agents || {};
+    const agents = {};
+    if (state.filter === 'all') {
+      Object.keys(agentsAll).forEach(function(a){ agents[a] = agentsAll[a]; });
+    } else if (agentsAll[state.filter]) {
+      agents[state.filter] = agentsAll[state.filter];
+      title.textContent = key + ' · ' + state.filter;
+    }
+    let dcr = 0, dcp = 0, stk = 0, srq = 0, susd = 0, scre = 0, scny = 0;
+    Object.keys(agents).forEach(function(k){
+      const x = agents[k] || {};
       if (x.prompt_base != null) { dcr += Number(x.cache_read || 0); dcp += Number(x.prompt_base || 0); }
+      stk += Number(x.tokens || 0);
+      srq += Number(x.requests || 0);
+      susd += Number(x.cost_usd || 0);
+      scre += Number(x.credits || 0);
+      scny += Number(x.cost_cny || 0);
     });
-    let sumHtml = '<span>Token <b>' + num(day.tokens) + '</b></span>' +
-      '<span>请求 <b>' + num(day.requests) + '</b></span>' +
-      '<span>美元成本 <b>' + money(day.cost_usd) + '</b></span>' +
-      '<span>Trae <b>' + num(day.credits) + ' 积分 / ' + cny(day.cost_cny) + '</b></span>';
+    if (state.filter === 'all') { stk = day.tokens; srq = day.requests; susd = day.cost_usd; scre = day.credits; scny = day.cost_cny; }
+    let sumHtml = '<span>Token <b>' + num(stk) + '</b></span>' +
+      '<span>请求 <b>' + num(srq) + '</b></span>' +
+      '<span>美元成本 <b>' + money(susd) + '</b></span>' +
+      '<span>Trae <b>' + num(scre) + ' 积分 / ' + cny(scny) + '</b></span>';
     if (dcp > 0) { sumHtml += '<span>缓存命中 <b>' + (dcr / dcp * 100).toFixed(1) + '%</b></span>'; }
     sum.innerHTML = sumHtml;
-    const agents = day.agents || {};
     const arows = ORDER.filter(function(a){ return agents[a]; }).map(function(a){
       const x = agents[a];
       const src = (x.sources || []).join(', ');
@@ -806,7 +853,7 @@ function openDay(key){
         '<td class="num">' + (x.credits == null ? '—' : num(x.credits) + ' / ' + cny(x.cost_cny)) + '</td>' +
         '<td class="muted">' + esc(src) + '</td></tr>';
     }).join('');
-    const mrows = (day.models || []).slice().sort(function(p,q){ return Number(q.tokens || q.credits || 0) - Number(p.tokens || p.credits || 0); }).map(function(m){
+    const mrows = (day.models || []).filter(function(m){ return state.filter === 'all' || m.agent === state.filter; }).sort(function(p,q){ return Number(q.tokens || q.credits || 0) - Number(p.tokens || p.credits || 0); }).map(function(m){
       let c = '—';
       if (m.cost_usd != null) c = money(m.cost_usd) + (m.cost_estimated ? '<span class="badge est">估算</span>' : '');
       else if (m.credits != null) c = num(m.credits) + ' / ' + cny(m.cost_cny);
