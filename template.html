@@ -126,6 +126,10 @@ footer{color:var(--footer);font-size:11px;text-align:center;margin-top:24px;line
 .price-grid input:focus{outline:none;border-color:var(--blue)}
 .row-action{background:transparent;border:1px solid var(--border);color:var(--muted);border-radius:6px;padding:1px 8px;font-size:11px;cursor:pointer}
 .row-action:hover{color:var(--text);border-color:var(--hover-border)}
+.model-row{cursor:pointer}
+.model-row.active{background:rgba(88,166,255,.12)}
+.model-row.active td{background:rgba(88,166,255,.12);color:var(--text)}
+.model-row.active td:first-child{box-shadow:inset 2px 0 0 var(--blue)}
 .modal .sum{display:flex;gap:18px;flex-wrap:wrap;color:var(--muted);font-size:12px;margin-bottom:12px}
 .modal .sum b{color:var(--text);font-weight:600}
 @media (max-width:640px){.wrap{padding:16px 12px 32px}.card .value{font-size:19px}.custom-range{margin-left:0;width:100%}}
@@ -251,7 +255,7 @@ let META = (DATA && DATA.meta) || {};
 let DAYS = (DATA && DATA.days) || {};
 let ORDER = (META.agent_order && META.agent_order.length) ? META.agent_order : ['Trae','Codex','Claude','dsh'];
 let LOGS = (DATA && DATA.logs) || [];
-let state = { filter: 'all', range: 'today', from: null, to: null };
+let state = { filter: 'all', model: 'all', range: 'today', from: null, to: null };
 
 const fromEl = document.getElementById('dateFrom');
 const toEl = document.getElementById('dateTo');
@@ -342,11 +346,37 @@ toEl.onchange = function(){
 };
 
 /* ---------- 汇总 ---------- */
+function modelTokensOf(day){
+  let tokens = 0, credits = 0;
+  ((day && day.models) || []).forEach(function(m){
+    if (state.model !== 'all' && m.model !== state.model) return;
+    tokens += Number(m.tokens || 0);
+    credits += Number(m.credits || 0);
+  });
+  return { tokens: tokens, credits: credits };
+}
 function rangeTotals(){
   let days = 0, tokens = 0, requests = 0, usd = 0, credits = 0, cnySum = 0, cacheRead = 0, cachePrompt = 0;
   Object.keys(DAYS).forEach(function(k){
     if (!dayInRange(k)) return;
     const d = DAYS[k] || {};
+    if (state.model !== 'all') {
+      const rows = (d.models || []).filter(function(m){ return m.model === state.model; });
+      if (!rows.length) return;
+      days++;
+      rows.forEach(function(m){
+        tokens += Number(m.tokens || 0);
+        requests += Number(m.requests || 0);
+        usd += Number(m.cost_usd || 0);
+        credits += Number(m.credits || 0);
+        cnySum += Number(m.cost_cny || 0);
+        if (m.prompt_base != null) {
+          cacheRead += Number(m.cache_read || 0);
+          cachePrompt += Number(m.prompt_base || 0);
+        }
+      });
+      return;
+    }
     if (Number(d.tokens || 0) || Number(d.requests || 0) || Number(d.credits || 0)) days++;
     tokens += Number(d.tokens || 0);
     requests += Number(d.requests || 0);
@@ -367,6 +397,7 @@ function rangeTotals(){
 function rangeSummary(){
   const t = rangeTotals();
   const parts = [(state.from || '') + ' – ' + (state.to || ''), t.days + ' 天有记录'];
+  if (state.model !== 'all') parts.push('模型 ' + state.model);
   return parts.join(' · ');
 }
 
@@ -417,6 +448,10 @@ function renderChips(){
 
 function heatScore(day, maxTok, maxCre){
   if (!day) return 0;
+  if (state.model !== 'all') {
+    const x = modelTokensOf(day);
+    return x.tokens + x.credits;
+  }
   if (state.filter !== 'all') return metricOf(day, state.filter);
   const t = maxTok ? Number(day.tokens || 0) / maxTok : 0;
   const c = maxCre ? Number(day.credits || 0) / maxCre : 0;
@@ -483,6 +518,19 @@ function showTip(ev, key){
   const tip = document.getElementById('tip');
   if (!day) {
     tip.innerHTML = '<b>' + key + '</b><br><span class="muted">无记录</span>';
+  } else if (state.model !== 'all') {
+    const rows = (day.models || []).filter(function(m){ return m.model === state.model; });
+    const parts = ['<b>' + key + '</b>', '<span class="muted">模型 ' + esc(state.model) + '</span>'];
+    if (!rows.length) {
+      parts.push('<span class="muted">当天没有该模型的记录</span>');
+    } else {
+      let tk = 0, rq = 0, usd = 0, cre = 0;
+      rows.forEach(function(m){ tk += Number(m.tokens || 0); rq += Number(m.requests || 0); usd += Number(m.cost_usd || 0); cre += Number(m.credits || 0); });
+      if (tk) parts.push('Token ' + num(tk) + ' · 请求 ' + num(rq));
+      if (cre) parts.push('Trae ' + num(cre) + ' 积分');
+      if (usd) parts.push(money(usd));
+    }
+    tip.innerHTML = parts.join('<br>');
   } else {
     const parts = ['<b>' + key + '</b>'];
     if (day.tokens) parts.push('Token ' + num(day.tokens) + ' · 请求 ' + num(day.requests));
@@ -546,7 +594,9 @@ function renderModels(){
     document.getElementById('model-sub').textContent = '';
     return;
   }
-  document.getElementById('model-sub').textContent = arr.length + ' 个模型 · 可点右侧“定价”改单价';
+  document.getElementById('model-sub').textContent = state.model === 'all'
+    ? arr.length + ' 个模型 · 点击行只看该模型，右侧“定价”改单价'
+    : '已筛选 ' + state.model + ' · 再点该行或点这里清除';
   window.__modelRows = arr;
   const head = '<tr><th>Agent</th><th>模型</th><th class="num">Token</th><th class="num">请求</th><th class="num">成本</th><th class="num">积分 / ¥</th><th>占比</th><th></th></tr>';
   const rows = arr.map(function(x, idx){
@@ -560,7 +610,7 @@ function renderModels(){
       costCell = x.cost_usd ? money(x.cost_usd) : '—';
       if (x.cost_usd && x.cost_estimated) costCell += '<span class="badge est">估算</span>';
     }
-    return '<tr><td><span class="dot" style="background:' + colorOf(x.agent) + '"></span>' + esc(x.agent) + '</td>' +
+    return '<tr class="model-row' + (state.model === x.model ? ' active' : '') + '" data-model="' + esc(x.model) + '"><td><span class="dot" style="background:' + colorOf(x.agent) + '"></span>' + esc(x.agent) + '</td>' +
       '<td>' + esc(x.model) + (x.estimated ? '<span class="badge">线程级</span>' : '') + '</td>' +
       '<td class="num">' + (isTrae ? '—' : num(x.tokens)) + '</td>' +
       '<td class="num">' + num(x.requests) + '</td>' +
@@ -570,6 +620,20 @@ function renderModels(){
       '<td>' + (isTrae ? '' : '<button class="row-action" onclick="openPrice(' + idx + ')">定价</button>') + '</td></tr>';
   }).join('');
   table.innerHTML = head + rows;
+  const sub = document.getElementById('model-sub');
+  sub.style.cursor = state.model === 'all' ? 'default' : 'pointer';
+  sub.onclick = function(){ if (state.model !== 'all') { state.model = 'all'; renderAll(); } };
+  if (!table.__bound) {
+    table.__bound = true;
+    table.addEventListener('click', function(e){
+      if (e.target.closest('.row-action')) return;
+      const tr = e.target.closest('tr[data-model]');
+      if (!tr) return;
+      const m = tr.getAttribute('data-model');
+      state.model = (state.model === m) ? 'all' : m;
+      renderAll();
+    });
+  }
 }
 
 /* ---------- 自定义定价 ---------- */
@@ -672,6 +736,50 @@ function openDay(key){
   if (!day) {
     sum.innerHTML = '';
     body.innerHTML = '<p class="muted">这一天没有任何数据源记录。</p>';
+  } else if (state.model !== 'all') {
+    title.textContent = key + ' · ' + state.model;
+    const rows = (day.models || []).filter(function(m){ return m.model === state.model; });
+    let tk = 0, rq = 0, usd = 0, cre = 0, cn = 0, crr = 0, cpp = 0;
+    rows.forEach(function(m){
+      tk += Number(m.tokens || 0);
+      rq += Number(m.requests || 0);
+      usd += Number(m.cost_usd || 0);
+      cre += Number(m.credits || 0);
+      cn += Number(m.cost_cny || 0);
+      if (m.prompt_base != null) { crr += Number(m.cache_read || 0); cpp += Number(m.prompt_base || 0); }
+    });
+    let sumHtml = '<span>Token <b>' + num(tk) + '</b></span>' +
+      '<span>请求 <b>' + num(rq) + '</b></span>' +
+      '<span>美元成本 <b>' + money(usd) + '</b></span>';
+    if (cre) sumHtml += '<span>Trae <b>' + num(cre) + ' 积分 / ' + cny(cn) + '</b></span>';
+    if (cpp > 0) sumHtml += '<span>缓存命中 <b>' + (crr / cpp * 100).toFixed(1) + '%</b></span>';
+    sum.innerHTML = sumHtml;
+    if (!rows.length) {
+      body.innerHTML = '<p class="muted">这一天没有该模型的记录。</p>';
+    } else {
+      const byAgent = {};
+      rows.forEach(function(m){
+        const a = m.agent || '—';
+        if (!byAgent[a]) byAgent[a] = { tokens:0, requests:0, usd:0, credits:0, cny:0, est:false };
+        const x = byAgent[a];
+        x.tokens += Number(m.tokens || 0);
+        x.requests += Number(m.requests || 0);
+        x.usd += Number(m.cost_usd || 0);
+        x.credits += Number(m.credits || 0);
+        x.cny += Number(m.cost_cny || 0);
+        if (m.cost_estimated) x.est = true;
+      });
+      const arows = Object.keys(byAgent).map(function(a){
+        const x = byAgent[a];
+        return '<tr><td><span class="dot" style="background:' + colorOf(a) + '"></span>' + esc(a) + '</td>' +
+          '<td class="num">' + (x.tokens ? num(x.tokens) : '—') + '</td>' +
+          '<td class="num">' + num(x.requests) + '</td>' +
+          '<td class="num">' + (x.usd ? money(x.usd) + (x.est ? '<span class="badge est">估算</span>' : '') : '—') + '</td>' +
+          '<td class="num">' + (x.credits ? num(x.credits) + ' / ' + cny(x.cny) : '—') + '</td></tr>';
+      }).join('');
+      body.innerHTML = '<h3 style="font-size:13px;color:var(--head);margin:14px 0 8px">模型 ' + esc(state.model) + ' · 按 Agent</h3>' +
+        '<div style="overflow-x:auto"><table><tr><th>Agent</th><th class="num">Token</th><th class="num">请求</th><th class="num">美元</th><th class="num">积分/¥</th></tr>' + arows + '</table></div>';
+    }
   } else {
     let dcr = 0, dcp = 0;
     Object.keys(day.agents || {}).forEach(function(k){
@@ -752,6 +860,7 @@ function renderLogs(){
   const sub = document.getElementById('log-sub');
   const list = LOGS.filter(function(l){
     if (logState.agent !== 'all' && l.agent !== logState.agent) return false;
+    if (state.model !== 'all' && l.model !== state.model) return false;
     const d = String(l.time || '').slice(0, 10);
     if (state.from && d && d < state.from) return false;
     if (state.to && d && d > state.to) return false;
@@ -762,7 +871,7 @@ function renderLogs(){
   if (logState.page < 1) logState.page = 1;
   const start = (logState.page - 1) * LOG_PAGE_SIZE;
   const rows = list.slice(start, start + LOG_PAGE_SIZE);
-  sub.textContent = '当前区间 · ' + list.length + ' 条';
+  sub.textContent = '当前区间 · ' + list.length + ' 条' + (state.model !== 'all' ? '（模型 ' + state.model + '）' : '');
   const head = '<tr><th>时间</th><th>Agent</th><th>模型</th><th>任务</th><th class="num">Token</th><th class="num">积分</th><th class="num">成本</th><th class="num">延迟</th></tr>';
   const body = rows.map(function(l){
     return '<tr><td class="muted">' + esc(l.time || '—') + '</td>' +
@@ -852,6 +961,12 @@ function applyData(next){
   DAYS = next.days || {};
   if (META.agent_order && META.agent_order.length) ORDER = META.agent_order;
   LOGS = next.logs || [];
+  if (state.model !== 'all') {
+    const exists = Object.keys(DAYS).some(function(k){
+      return (DAYS[k].models || []).some(function(m){ return m.model === state.model; });
+    });
+    if (!exists) state.model = 'all';
+  }
   if (state.range !== 'custom') {
     state.range = state.range || 'today';
     if (state.range === 'today') { state.from = maxDay(); state.to = maxDay(); }
