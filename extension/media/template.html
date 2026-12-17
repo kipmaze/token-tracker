@@ -70,20 +70,20 @@ h1{font-size:22px;margin:0 0 4px;letter-spacing:.3px}
 .chip:hover{color:var(--text);border-color:var(--hover-border)}
 .chip.active{background:#1f6feb;border-color:#1f6feb;color:#fff}
 .heat-scroll{overflow-x:auto;padding-bottom:4px}
-.heat{display:flex;gap:10px;align-items:flex-start;min-width:max-content}
-.weekdays{display:grid;grid-template-rows:repeat(7,16px);gap:4px;color:var(--muted);font-size:11px;line-height:16px;text-align:right;width:22px;flex:none}
+.heat{display:flex;gap:8px;align-items:flex-start;min-width:max-content}
+.weekdays{display:grid;grid-template-rows:repeat(7,14px);gap:3px;color:var(--muted);font-size:11px;line-height:14px;text-align:right;width:20px;flex:none}
 .weekdays span{visibility:hidden}
 .weekdays span.on{visibility:visible}
-.weeks{display:flex;gap:4px}
-.week{display:grid;grid-template-rows:repeat(7,16px);gap:4px}
-.cell{width:16px;height:16px;border-radius:3px;background:var(--l0);outline:1px solid var(--cell-line);cursor:default;position:relative}
+.weeks{display:flex;gap:3px}
+.week{display:grid;grid-template-rows:repeat(7,14px);gap:3px}
+.cell{width:14px;height:14px;border-radius:3px;background:var(--l0);outline:1px solid var(--cell-line);outline-offset:-1px;cursor:default;position:relative;transition:opacity .15s ease}
 .cell.in{cursor:pointer}
-.cell.in:hover{outline:1px solid var(--blue)}
+.cell.in:hover{outline:1px solid rgba(88,166,255,.5)}
 .cell.l1{background:var(--l1)} .cell.l2{background:var(--l2)} .cell.l3{background:var(--l3)} .cell.l4{background:var(--l4)}
 .cell.out{background:transparent;outline:none}
-.cell.sel{outline:1.5px solid var(--blue)}
+.cell.dim{opacity:.45}
 .legend{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px;margin-top:10px;justify-content:flex-end}
-.legend .cell{cursor:default}
+.legend .cell{cursor:default;width:10px;height:10px;border-radius:2px}
 .tip{position:fixed;z-index:50;pointer-events:none;display:none;background:var(--tip-bg);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:12px;color:var(--text);box-shadow:0 8px 24px rgba(0,0,0,.4);max-width:320px}
 .tip b{font-weight:600}
 table{width:100%;border-collapse:collapse;font-size:13px}
@@ -523,7 +523,7 @@ function renderHeatmap(){
           else lv = 1;
         }
         cell.className += ' in l' + lv;
-        if (dayInRange(key)) cell.className += ' sel';
+        if (!dayInRange(key)) cell.className += ' dim';
         cell.setAttribute('data-date', key);
         cell.onmouseenter = function(ev){ showTip(ev, key); };
         cell.onmousemove = function(ev){ moveTip(ev); };
