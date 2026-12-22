@@ -70,8 +70,11 @@ h1{font-size:22px;margin:0 0 4px;letter-spacing:.3px}
 .chip:hover{color:var(--text);border-color:var(--hover-border)}
 .chip.active{background:#1f6feb;border-color:#1f6feb;color:#fff}
 .heat-scroll{overflow-x:auto;padding-bottom:4px}
-.heat{display:flex;gap:8px;align-items:flex-start;min-width:max-content}
-.weekdays{display:grid;grid-template-rows:repeat(7,14px);gap:3px;color:var(--muted);font-size:11px;line-height:14px;text-align:right;width:20px;flex:none}
+.heat{display:flex;gap:8px;align-items:flex-start;width:max-content;margin:0 auto}
+.heat-right{display:flex;flex-direction:column;gap:4px}
+.months{display:flex;gap:3px;height:12px;font-size:10px;line-height:12px;color:var(--muted)}
+.months span{width:14px;flex:none;white-space:nowrap;overflow:visible}
+.weekdays{display:grid;grid-template-rows:repeat(7,14px);gap:3px;color:var(--muted);font-size:11px;line-height:14px;text-align:right;width:20px;flex:none;padding-top:16px}
 .weekdays span{visibility:hidden}
 .weekdays span.on{visibility:visible}
 .weeks{display:flex;gap:3px}
@@ -81,8 +84,19 @@ h1{font-size:22px;margin:0 0 4px;letter-spacing:.3px}
 .cell.in:hover{outline:1px solid rgba(88,166,255,.5)}
 .cell.l1{background:var(--l1)} .cell.l2{background:var(--l2)} .cell.l3{background:var(--l3)} .cell.l4{background:var(--l4)}
 .cell.out{background:transparent;outline:none}
-.cell.dim{opacity:.45}
-.legend{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px;margin-top:10px;justify-content:flex-end}
+.cell.dim{opacity:.55}
+.legend{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px;margin-top:8px;justify-content:center}
+.usage-flex{display:flex;gap:28px;align-items:flex-start;flex-wrap:wrap}
+.usage-heat{flex:0 1 auto;max-width:100%}
+.usage-spark{flex:1 1 260px;min-width:220px;max-width:520px}
+.spark-head{display:flex;align-items:baseline;justify-content:space-between;color:var(--muted);font-size:12px;margin-bottom:8px}
+.spark-head b{color:var(--text);font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+.spark-bars{display:flex;align-items:flex-end;gap:5px;height:92px}
+.spark-bar{flex:1;min-height:2px;border-radius:3px;background:var(--l2);cursor:pointer;transition:filter .12s ease}
+.spark-bar:hover{filter:brightness(1.35)}
+.spark-bar.dim{opacity:.5}
+.spark-x{display:flex;gap:5px;margin-top:5px;font-size:10px;color:var(--muted)}
+.spark-x span{flex:1;text-align:center;white-space:nowrap}
 .legend .cell{cursor:default;width:10px;height:10px;border-radius:2px}
 .tip{position:fixed;z-index:50;pointer-events:none;display:none;background:var(--tip-bg);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:12px;color:var(--text);box-shadow:0 8px 24px rgba(0,0,0,.4);max-width:320px}
 .tip b{font-weight:600}
@@ -174,16 +188,28 @@ footer{color:var(--footer);font-size:11px;text-align:center;margin-top:24px;line
       <h2>每日用量</h2>
       <div class="chips" id="chips"></div>
     </div>
-    <div class="heat-scroll">
-      <div class="heat">
-        <div class="weekdays">
-          <span></span><span class="on">一</span><span></span><span class="on">三</span><span></span><span class="on">五</span><span></span>
+    <div class="usage-flex">
+      <div class="usage-heat">
+        <div class="heat-scroll">
+          <div class="heat">
+            <div class="weekdays">
+              <span></span><span class="on">一</span><span></span><span class="on">三</span><span></span><span class="on">五</span><span></span>
+            </div>
+            <div class="heat-right">
+              <div class="months" id="months"></div>
+              <div class="weeks" id="weeks"></div>
+            </div>
+          </div>
         </div>
-        <div class="weeks" id="weeks"></div>
+        <div class="legend">
+          <span>少</span><span class="cell l0"></span><span class="cell l1"></span><span class="cell l2"></span><span class="cell l3"></span><span class="cell l4"></span><span>多</span>
+        </div>
       </div>
-    </div>
-    <div class="legend">
-      <span>少</span><span class="cell l0"></span><span class="cell l1"></span><span class="cell l2"></span><span class="cell l3"></span><span class="cell l4"></span><span>多</span>
+      <div class="usage-spark">
+        <div class="spark-head"><span>近 14 天</span><b id="sparkSum"></b></div>
+        <div class="spark-bars" id="sparkBars"></div>
+        <div class="spark-x" id="sparkX"></div>
+      </div>
     </div>
   </section>
 
@@ -481,6 +507,20 @@ function heatScore(day, maxTok, maxCre){
   return t + c;
 }
 
+function heatLevels(values){
+  const pos = values.filter(function(v){ return v > 0; }).sort(function(a, b){ return a - b; });
+  if (!pos.length) return [0, 0, 0, 0];
+  const at = function(p){
+    const i = Math.min(pos.length - 1, Math.max(0, Math.round(p * (pos.length - 1))));
+    return pos[i];
+  };
+  const qs = [at(0.25), at(0.5), at(0.75), at(0.9)];
+  for (let i = 1; i < qs.length; i++) {
+    if (qs[i] <= qs[i - 1]) qs[i] = qs[i - 1] * 1.15 + 1e-9;
+  }
+  return qs;
+}
+
 function renderHeatmap(){
   const start = parseDay(META.start_date);
   const end = parseDay(maxDay());
@@ -493,14 +533,20 @@ function renderHeatmap(){
     maxTok = Math.max(maxTok, Number(DAYS[k].tokens || 0));
     maxCre = Math.max(maxCre, Number(DAYS[k].credits || 0));
   });
-  let max = 0;
+  const scores = {};
+  const values = [];
   Object.keys(DAYS).forEach(function(k){
     const v = heatScore(DAYS[k], maxTok, maxCre);
-    if (v > max) max = v;
+    scores[k] = v;
+    values.push(v);
   });
+  const qs = heatLevels(values);
 
+  const months = document.getElementById('months');
+  months.innerHTML = '';
   const wrap = document.getElementById('weeks');
   wrap.innerHTML = '';
+  let lastMonth = -1, lastLabelCol = -10;
   for (let w = 0; w < weeks; w++) {
     const col = document.createElement('div');
     col.className = 'week';
@@ -513,14 +559,13 @@ function renderHeatmap(){
       if (key < META.start_date || key > maxDay()) {
         cell.className += ' out';
       } else {
-        const day = DAYS[key];
-        const v = heatScore(day, maxTok, maxCre);
+        const v = scores[key] || 0;
         let lv = 0;
         if (v > 0) {
-          if (v >= max * 0.75) lv = 4;
-          else if (v >= max * 0.5) lv = 3;
-          else if (v >= max * 0.25) lv = 2;
-          else lv = 1;
+          if (v <= qs[0]) lv = 1;
+          else if (v <= qs[1]) lv = 2;
+          else if (v <= qs[2]) lv = 3;
+          else lv = 4;
         }
         cell.className += ' in l' + lv;
         if (!dayInRange(key)) cell.className += ' dim';
@@ -533,6 +578,74 @@ function renderHeatmap(){
       col.appendChild(cell);
     }
     wrap.appendChild(col);
+
+    const rep = new Date(s);
+    rep.setUTCDate(s.getUTCDate() + w*7);
+    const m = rep.getUTCMonth();
+    const label = document.createElement('span');
+    if (m !== lastMonth && w - lastLabelCol >= 3) {
+      label.textContent = (m + 1) + '月';
+      lastMonth = m;
+      lastLabelCol = w;
+    }
+    months.appendChild(label);
+  }
+  renderSparkUI(scores, qs);
+}
+
+function dayTokensOf(k){
+  const d = DAYS[k];
+  if (!d) return { tokens: 0, credits: 0 };
+  if (state.model !== 'all') return modelTokensOf(d);
+  if (state.filter !== 'all') {
+    const a = (d.agents || {})[state.filter] || {};
+    return { tokens: Number(a.tokens || 0), credits: Number(a.credits || 0) };
+  }
+  return { tokens: Number(d.tokens || 0), credits: Number(d.credits || 0) };
+}
+
+function renderSparkUI(scores, qs){
+  const bars = document.getElementById('sparkBars');
+  const xs = document.getElementById('sparkX');
+  const sum = document.getElementById('sparkSum');
+  if (!bars) return;
+  bars.innerHTML = '';
+  xs.innerHTML = '';
+  const endD = parseDay(maxDay());
+  const keys = [];
+  for (let i = 13; i >= 0; i--) {
+    const dt = new Date(endD);
+    dt.setUTCDate(endD.getUTCDate() - i);
+    keys.push(dayKey(dt));
+  }
+  let maxV = 0, tok = 0, cre = 0;
+  keys.forEach(function(k){
+    maxV = Math.max(maxV, scores[k] || 0);
+    const t = dayTokensOf(k);
+    tok += t.tokens;
+    cre += t.credits;
+  });
+  keys.forEach(function(k, idx){
+    const v = scores[k] || 0;
+    const bar = document.createElement('div');
+    bar.className = 'spark-bar' + (dayInRange(k) ? '' : ' dim');
+    bar.style.height = Math.max(2, maxV > 0 ? Math.round(v / maxV * 88) : 2) + 'px';
+    let lv = 1;
+    if (v > 0) lv = v <= qs[0] ? 1 : (v <= qs[1] ? 2 : (v <= qs[2] ? 3 : 4));
+    bar.style.background = 'var(--l' + lv + ')';
+    bar.onmouseenter = function(ev){ showTip(ev, k); };
+    bar.onmousemove = function(ev){ moveTip(ev); };
+    bar.onmouseleave = hideTip;
+    bar.onclick = function(){ openDay(k); };
+    bars.appendChild(bar);
+
+    const label = document.createElement('span');
+    if (idx % 2 === 0) label.textContent = String(Number(k.slice(8, 10)));
+    xs.appendChild(label);
+  });
+  if (sum) {
+    if (tok > 0) sum.textContent = '合计 ' + compact(tok) + (cre > 0 ? ' · ' + num(cre) + ' 积分' : '');
+    else sum.textContent = '合计 ' + num(cre) + ' 积分';
   }
 }
 
