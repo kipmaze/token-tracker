@@ -201,12 +201,12 @@ footer{color:var(--footer);font-size:11px;text-align:center;margin-top:24px;line
             </div>
           </div>
         </div>
-        <div class="legend">
-          <span>少</span><span class="cell l0"></span><span class="cell l1"></span><span class="cell l2"></span><span class="cell l3"></span><span class="cell l4"></span><span>多</span>
+        <div class="legend" id="legend">
+          <span>少</span><span class="cell l0" data-lv="0"></span><span class="cell l1" data-lv="1"></span><span class="cell l2" data-lv="2"></span><span class="cell l3" data-lv="3"></span><span class="cell l4" data-lv="4"></span><span>多</span>
         </div>
       </div>
       <div class="usage-spark">
-        <div class="spark-head"><span>近 14 天</span><b id="sparkSum"></b></div>
+        <div class="spark-head"><span>近 7 天</span><b id="sparkSum"></b></div>
         <div class="spark-bars" id="sparkBars"></div>
         <div class="spark-x" id="sparkX"></div>
       </div>
@@ -282,6 +282,8 @@ let DAYS = (DATA && DATA.days) || {};
 let ORDER = (META.agent_order && META.agent_order.length) ? META.agent_order : ['Trae','Codex','Claude','dsh'];
 let LOGS = (DATA && DATA.logs) || [];
 let state = { filter: 'all', model: 'all', range: 'today', from: null, to: null };
+let heatLegendInfo = [];
+let heatScale = 1;
 
 const fromEl = document.getElementById('dateFrom');
 const toEl = document.getElementById('dateTo');
@@ -307,13 +309,6 @@ function todayKey(){
   return t.getUTCFullYear() + '-' + String(t.getUTCMonth()+1).padStart(2,'0') + '-' + String(t.getUTCDate()).padStart(2,'0');
 }
 function maxDay(){ return META.end_date || todayKey(); }
-function metricOf(day, filter){
-  if (!day) return 0;
-  if (filter === 'all') return Number(day.tokens || 0);
-  const a = day.agents && day.agents[filter];
-  if (!a) return 0;
-  return filter === 'Trae' ? Number(a.credits || 0) : Number(a.tokens || 0);
-}
 function dayInRange(k){
   if (state.from && k < state.from) return false;
   if (state.to && k > state.to) return false;
@@ -495,16 +490,18 @@ function renderChips(){
   });
 }
 
-function heatScore(day, maxTok, maxCre){
+function heatValue(day){
   if (!day) return 0;
+  const s = heatScale || 1;
   if (state.model !== 'all') {
     const x = modelTokensOf(day);
-    return x.tokens + x.credits;
+    return x.tokens + x.credits * s;
   }
-  if (state.filter !== 'all') return metricOf(day, state.filter);
-  const t = maxTok ? Number(day.tokens || 0) / maxTok : 0;
-  const c = maxCre ? Number(day.credits || 0) / maxCre : 0;
-  return t + c;
+  if (state.filter !== 'all') {
+    const a = (day.agents || {})[state.filter] || {};
+    return Number(a.tokens || 0) + Number(a.credits || 0) * s;
+  }
+  return Number(day.tokens || 0) + Number(day.credits || 0) * s;
 }
 
 function heatLevels(values){
@@ -533,14 +530,16 @@ function renderHeatmap(){
     maxTok = Math.max(maxTok, Number(DAYS[k].tokens || 0));
     maxCre = Math.max(maxCre, Number(DAYS[k].credits || 0));
   });
+  heatScale = maxCre > 0 && maxTok > 0 ? maxTok / maxCre : 1;
   const scores = {};
   const values = [];
   Object.keys(DAYS).forEach(function(k){
-    const v = heatScore(DAYS[k], maxTok, maxCre);
+    const v = heatValue(DAYS[k]);
     scores[k] = v;
     values.push(v);
   });
   const qs = heatLevels(values);
+  heatLegendInfo = buildLegendInfo(scores, qs);
 
   const months = document.getElementById('months');
   months.innerHTML = '';
@@ -591,6 +590,45 @@ function renderHeatmap(){
     months.appendChild(label);
   }
   renderSparkUI(scores, qs);
+  bindLegendTip();
+}
+
+function buildLegendInfo(scores, qs){
+  const buckets = [[], [], [], [], []];
+  Object.keys(scores).forEach(function(k){
+    const v = scores[k] || 0;
+    let lv = 0;
+    if (v > 0) lv = v <= qs[0] ? 1 : (v <= qs[1] ? 2 : (v <= qs[2] ? 3 : 4));
+    buckets[lv].push(v);
+  });
+  return buckets.map(function(list){
+    const vals = list.filter(function(v){ return v > 0; }).sort(function(a, b){ return a - b; });
+    if (!vals.length) return null;
+    return { min: vals[0], max: vals[vals.length - 1], unit: 'tokens' };
+  });
+}
+
+function bindLegendTip(){
+  const lg = document.getElementById('legend');
+  if (!lg || lg.__bound) return;
+  lg.__bound = true;
+  const names = ['无记录', '少', '较少', '较多', '多'];
+  lg.addEventListener('mouseover', function(e){
+    const c = e.target && e.target.closest ? e.target.closest('.cell[data-lv]') : null;
+    if (!c) return;
+    const lv = Number(c.getAttribute('data-lv'));
+    const info = heatLegendInfo[lv];
+    const tip = document.getElementById('tip');
+    let txt = '<b>' + names[lv] + '</b>';
+    if (lv === 0) txt += '<br><span class="muted">当天无任何用量</span>';
+    else if (!info) txt += '<br><span class="muted">当前没有该档的数据</span>';
+    else txt += '<br>' + compact(info.min) + (info.max !== info.min ? ' – ' + compact(info.max) : '') + ' ' + info.unit;
+    tip.innerHTML = txt;
+    tip.style.display = 'block';
+    moveTip(e);
+  });
+  lg.addEventListener('mousemove', function(e){ moveTip(e); });
+  lg.addEventListener('mouseleave', hideTip);
 }
 
 function dayTokensOf(k){
@@ -613,7 +651,7 @@ function renderSparkUI(scores, qs){
   xs.innerHTML = '';
   const endD = parseDay(maxDay());
   const keys = [];
-  for (let i = 13; i >= 0; i--) {
+  for (let i = 6; i >= 0; i--) {
     const dt = new Date(endD);
     dt.setUTCDate(endD.getUTCDate() - i);
     keys.push(dayKey(dt));
@@ -640,7 +678,7 @@ function renderSparkUI(scores, qs){
     bars.appendChild(bar);
 
     const label = document.createElement('span');
-    if (idx % 2 === 0) label.textContent = String(Number(k.slice(8, 10)));
+    label.textContent = String(Number(k.slice(8, 10)));
     xs.appendChild(label);
   });
   if (sum) {
