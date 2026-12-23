@@ -254,7 +254,6 @@ function Build-Data {
     [void]$notes.Add('Cursor 本地没有 token 用量账本，未纳入统计；Antigravity 未使用。')
     [void]$notes.Add('请求日志与近 7 天汇总优先使用 Trae 官方接口、Codex 本地会话与 Claude 本地转录；本地会话已清理的日期回退到 cc-switch 历史账本。')
     [void]$notes.Add('Codex/Claude 的 token 总量按各自原生口径：Codex 的 cached_input 属于 input 子集，Claude 的 cache_read 单独计入。')
-    [void]$notes.Add('在编辑器里（Trae 等 VS Code 宿主，会话 source=vscode）启动的 Codex 会话计入 Trae，模型与成本仍按 Codex 原始口径。')
     if (-not [string]::IsNullOrWhiteSpace($script:Trae05GeneratedAt)) {
         [void]$notes.Add('Trae 数据来自 05#points tracker 的 data.json（生成于 ' + $script:Trae05GeneratedAt + '）。')
     }
@@ -410,18 +409,14 @@ try {
     foreach ($l in $allLogRows) {
         if ($null -eq $l) { continue }
         $agent = [string]$l.agent
-        # 编辑器里启动的 Codex 会话归到 Trae，但 token 明细仍按本地日志汇总
-        $viaCodex = ([string]$l.via -eq 'codex')
-        if ($agent -ne 'Codex' -and $agent -ne 'Claude' -and -not $viaCodex) { continue }
+        if ($agent -ne 'Codex' -and $agent -ne 'Claude') { continue }
         $time = [string]$l.time
         if ($time.Length -lt 10) { continue }
         $date = $time.Substring(0, 10)
-        # 去重仍按原始来源（Codex）比对 cc-switch，避免同一份用量被算两次
-        $keyAgent = $(if ($viaCodex) { 'Codex' } else { $agent })
-        $mk = $date + '|' + $keyAgent + '|' + $agent + '|' + [string]$l.model
+        $mk = $date + '|' + $agent + '|' + [string]$l.model
         if (-not $localAgg.ContainsKey($mk)) {
             $localAgg[$mk] = @{
-                date = $date; agent = $agent; key_agent = $keyAgent; model = [string]$l.model
+                date = $date; agent = $agent; model = [string]$l.model
                 tokens = 0L; input = 0L; output = 0L; cache_read = 0L; cache_creation = 0L; prompt_base = 0L
                 requests = 0; cost_usd = 0.0; has_breakdown = $false; has_cost = $false
             }
@@ -442,13 +437,12 @@ try {
     $localRows = New-Object System.Collections.ArrayList
     $localDayAgent = @{}
     foreach ($a in $localAgg.Values) {
-        $k = $a.date + '|' + $a.key_agent
+        $k = $a.date + '|' + $a.agent
         if (-not $localDayAgent.ContainsKey($k)) { $localDayAgent[$k] = 0L }
         $localDayAgent[$k] += $a.tokens
         [void]$localRows.Add(@{
             date = $a.date
             agent = $a.agent
-            key_agent = $a.key_agent
             model = $a.model
             tokens = $a.tokens
             input = $(if ($a.has_breakdown) { $a.input } else { $null })
@@ -491,7 +485,7 @@ try {
         [void]$rows.Add($r)
     }
     foreach ($r in $localRows) {
-        $k = $r.date + '|' + $r.key_agent
+        $k = $r.date + '|' + $r.agent
         if ($useLocal.ContainsKey($k)) { [void]$rows.Add($r) }
     }
     $localDays = @($useLocal.Keys | ForEach-Object { ($_ -split '\|')[0] } | Sort-Object -Unique).Count

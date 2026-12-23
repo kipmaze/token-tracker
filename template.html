@@ -468,11 +468,10 @@ function renderCards(){
   const t = rangeTotals();
   const hitRate = t.cachePrompt > 0 ? (t.cacheRead / t.cachePrompt * 100).toFixed(1) + '%' : '—';
   const isTrae = state.filter === 'Trae';
-  const traeTokenHint = isTrae ? (t.tokens > 0 ? '（含编辑器内 Codex 会话）' : '（Trae 不统计 Token）') : '';
   const cards = [
-    ['总 Token', compact(t.tokens), num(t.tokens) + ' · ' + num(t.days) + ' 天' + traeTokenHint],
+    ['总 Token', compact(t.tokens), num(t.tokens) + ' · ' + num(t.days) + ' 天' + (isTrae ? '（Trae 不统计 Token）' : '')],
     ['总请求', num(t.requests), '当前区间累计'],
-    ['总成本', (isTrae && !(t.usd > 0)) ? cny(t.cnySum) : money(t.usd), isTrae ? (t.usd > 0 ? 'Token 计价的模型成本' : '按积分折算') : (t.cnySum > 0 ? ('Trae ' + cny(t.cnySum) + ' 另计') : 'Claude / Codex 按模型计价')],
+    ['总成本', isTrae ? cny(t.cnySum) : money(t.usd), isTrae ? '按积分折算' : (!isTrae && t.cnySum > 0 ? ('Trae ' + cny(t.cnySum) + ' 另计') : 'Claude / Codex 按模型计价')],
     ['Trae 积分', num(t.credits), t.cnySum > 0 ? cny(t.cnySum) : '积分消耗'],
     ['缓存命中率', hitRate, t.cachePrompt > 0 ? ('缓存读 ' + compact(t.cacheRead) + ' · 提示 ' + compact(t.cachePrompt)) : '暂无缓存统计']
   ];
@@ -755,7 +754,7 @@ function collectModels(){
 
 function renderModels(){
   const arr = collectModels();
-  const creditRow = function(x){ return x.agent === 'Trae' && !(Number(x.tokens) > 0 || Number(x.cost_usd) > 0); };
+  const creditRow = function(x){ return x.agent === 'Trae'; };
   const maxTokens = arr.reduce(function(m,x){ return Math.max(m, creditRow(x) ? 0 : Number(x.tokens || 0)); }, 0);
   const maxCredits = arr.reduce(function(m,x){ return Math.max(m, creditRow(x) ? Number(x.credits || 0) : 0); }, 0);
   const table = document.getElementById('models');
@@ -770,8 +769,7 @@ function renderModels(){
   window.__modelRows = arr;
   const head = '<tr><th>Agent</th><th>模型</th><th class="num">Token</th><th class="num">请求</th><th class="num">成本</th><th class="num">积分 / ¥</th><th>占比</th><th></th></tr>';
   const rows = arr.map(function(x, idx){
-    // Trae 行一般是积分口径；从编辑器里启动的 Codex 会话归到 Trae 后仍按 token / 美元计
-    const creditBased = x.agent === 'Trae' && !(Number(x.tokens) > 0 || Number(x.cost_usd) > 0);
+    const creditBased = x.agent === 'Trae';
     const base = creditBased ? maxCredits : maxTokens;
     const v = creditBased ? x.credits : x.tokens;
     const w = base ? Math.max(2, Math.round(v / base * 100)) : 0;
