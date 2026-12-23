@@ -119,6 +119,10 @@ tr:last-child td{border-bottom:none}
 .log-foot button{background:transparent;border:1px solid var(--border);color:var(--muted);border-radius:8px;padding:3px 10px;font-size:12px;cursor:pointer}
 .log-foot button:hover{color:var(--text);border-color:var(--hover-border)}
 .log-foot button:disabled{opacity:.45;cursor:default}
+.log-foot .jump{display:inline-flex;align-items:center;gap:6px;margin-left:4px}
+.log-foot .jump input{width:56px;background:transparent;border:1px solid var(--border);color:var(--text);border-radius:8px;padding:3px 8px;font-size:12px;text-align:center}
+.log-foot .jump input:focus{outline:none;border-color:var(--hover-border)}
+.log-foot .jump input::-webkit-outer-spin-button,.log-foot .jump input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 .badge{display:inline-block;border:1px solid var(--border);border-radius:4px;padding:0 5px;font-size:11px;color:var(--muted);margin-left:6px}
 .badge.est{border-color:var(--orange);color:var(--orange)}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:middle}
@@ -230,6 +234,7 @@ footer{color:var(--footer);font-size:11px;text-align:center;margin-top:24px;line
       <button id="logPrev" type="button">上一页</button>
       <span id="logPage">第 1 / 1 页</span>
       <button id="logNext" type="button">下一页</button>
+      <span class="jump"><input id="logJump" type="number" min="1" placeholder="页码"><button id="logGo" type="button">跳转</button></span>
     </div>
   </section>
 
@@ -288,6 +293,7 @@ const fromEl = document.getElementById('dateFrom');
 const toEl = document.getElementById('dateTo');
 const LOG_PAGE_SIZE = 10;
 const logState = { agent: 'all', page: 1 };
+let logPages = 1;
 
 function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
 function num(n){ return Number(n || 0).toLocaleString('zh-CN'); }
@@ -336,6 +342,7 @@ function syncRangeUi(){
   document.getElementById('rangeInfo').textContent = rangeSummary();
 }
 function selectRange(r){
+  logState.page = 1;
   state.range = r;
   if (r === 'today') { state.from = maxDay(); state.to = maxDay(); }
   else if (r === 'all') { state.from = META.start_date || null; state.to = META.end_date || null; }
@@ -354,6 +361,7 @@ fromEl.onchange = function(){
   state.from = fromEl.value || null;
   if (state.from && state.to && state.from > state.to) state.to = state.from;
   state.range = 'custom';
+  logState.page = 1;
   syncRangeUi();
   renderAll();
 };
@@ -361,6 +369,7 @@ toEl.onchange = function(){
   state.to = toEl.value || null;
   if (state.from && state.to && state.to < state.from) state.from = state.to;
   state.range = 'custom';
+  logState.page = 1;
   syncRangeUi();
   renderAll();
 };
@@ -459,10 +468,11 @@ function renderCards(){
   const t = rangeTotals();
   const hitRate = t.cachePrompt > 0 ? (t.cacheRead / t.cachePrompt * 100).toFixed(1) + '%' : '—';
   const isTrae = state.filter === 'Trae';
+  const traeTokenHint = isTrae ? (t.tokens > 0 ? '（含编辑器内 Codex 会话）' : '（Trae 不统计 Token）') : '';
   const cards = [
-    ['总 Token', compact(t.tokens), num(t.tokens) + ' · ' + num(t.days) + ' 天' + (isTrae ? '（Trae 不统计 Token）' : '')],
+    ['总 Token', compact(t.tokens), num(t.tokens) + ' · ' + num(t.days) + ' 天' + traeTokenHint],
     ['总请求', num(t.requests), '当前区间累计'],
-    ['总成本', isTrae ? cny(t.cnySum) : money(t.usd), isTrae ? '按积分折算' : (!isTrae && t.cnySum > 0 ? ('Trae ' + cny(t.cnySum) + ' 另计') : 'Claude / Codex 按模型计价')],
+    ['总成本', (isTrae && !(t.usd > 0)) ? cny(t.cnySum) : money(t.usd), isTrae ? (t.usd > 0 ? 'Token 计价的模型成本' : '按积分折算') : (t.cnySum > 0 ? ('Trae ' + cny(t.cnySum) + ' 另计') : 'Claude / Codex 按模型计价')],
     ['Trae 积分', num(t.credits), t.cnySum > 0 ? cny(t.cnySum) : '积分消耗'],
     ['缓存命中率', hitRate, t.cachePrompt > 0 ? ('缓存读 ' + compact(t.cacheRead) + ' · 提示 ' + compact(t.cachePrompt)) : '暂无缓存统计']
   ];
@@ -745,8 +755,9 @@ function collectModels(){
 
 function renderModels(){
   const arr = collectModels();
-  const maxTokens = arr.reduce(function(m,x){ return Math.max(m, x.agent === 'Trae' ? 0 : Number(x.tokens || 0)); }, 0);
-  const maxCredits = arr.reduce(function(m,x){ return Math.max(m, x.agent === 'Trae' ? Number(x.credits || 0) : 0); }, 0);
+  const creditRow = function(x){ return x.agent === 'Trae' && !(Number(x.tokens) > 0 || Number(x.cost_usd) > 0); };
+  const maxTokens = arr.reduce(function(m,x){ return Math.max(m, creditRow(x) ? 0 : Number(x.tokens || 0)); }, 0);
+  const maxCredits = arr.reduce(function(m,x){ return Math.max(m, creditRow(x) ? Number(x.credits || 0) : 0); }, 0);
   const table = document.getElementById('models');
   if (!arr.length) {
     table.innerHTML = '<tr><td class="muted">当前区间暂无数据</td></tr>';
@@ -759,29 +770,30 @@ function renderModels(){
   window.__modelRows = arr;
   const head = '<tr><th>Agent</th><th>模型</th><th class="num">Token</th><th class="num">请求</th><th class="num">成本</th><th class="num">积分 / ¥</th><th>占比</th><th></th></tr>';
   const rows = arr.map(function(x, idx){
-    const isTrae = x.agent === 'Trae';
-    const base = isTrae ? maxCredits : maxTokens;
-    const v = isTrae ? x.credits : x.tokens;
+    // Trae 行一般是积分口径；从编辑器里启动的 Codex 会话归到 Trae 后仍按 token / 美元计
+    const creditBased = x.agent === 'Trae' && !(Number(x.tokens) > 0 || Number(x.cost_usd) > 0);
+    const base = creditBased ? maxCredits : maxTokens;
+    const v = creditBased ? x.credits : x.tokens;
     const w = base ? Math.max(2, Math.round(v / base * 100)) : 0;
-    const barColor = isTrae ? '#bc8cff' : '#58a6ff';
+    const barColor = creditBased ? '#bc8cff' : '#58a6ff';
     let costCell = '—';
-    if (!isTrae) {
+    if (!creditBased) {
       costCell = x.cost_usd ? money(x.cost_usd) : '—';
       if (x.cost_usd && x.cost_estimated) costCell += '<span class="badge est">估算</span>';
     }
     return '<tr class="model-row' + (state.model === x.model ? ' active' : '') + '" data-model="' + esc(x.model) + '"><td><span class="dot" style="background:' + colorOf(x.agent) + '"></span>' + esc(x.agent) + '</td>' +
       '<td>' + esc(x.model) + (x.estimated ? '<span class="badge">线程级</span>' : '') + '</td>' +
-      '<td class="num">' + (isTrae ? '—' : num(x.tokens)) + '</td>' +
+      '<td class="num">' + (creditBased ? '—' : num(x.tokens)) + '</td>' +
       '<td class="num">' + num(x.requests) + '</td>' +
       '<td class="num">' + costCell + '</td>' +
-      '<td class="num">' + (isTrae ? num(x.credits) + ' / ' + cny(x.cost_cny) : '—') + '</td>' +
+      '<td class="num">' + (creditBased ? num(x.credits) + ' / ' + cny(x.cost_cny) : '—') + '</td>' +
       '<td><div class="bar"><i style="width:' + w + '%;background:' + barColor + '"></i></div></td>' +
-      '<td>' + (isTrae ? '' : '<button class="row-action" onclick="openPrice(' + idx + ')">定价</button>') + '</td></tr>';
+      '<td>' + (creditBased ? '' : '<button class="row-action" onclick="openPrice(' + idx + ')">定价</button>') + '</td></tr>';
   }).join('');
   table.innerHTML = head + rows;
   const sub = document.getElementById('model-sub');
   sub.style.cursor = state.model === 'all' ? 'default' : 'pointer';
-  sub.onclick = function(){ if (state.model !== 'all') { state.model = 'all'; renderAll(); } };
+  sub.onclick = function(){ if (state.model !== 'all') { state.model = 'all'; logState.page = 1; renderAll(); } };
   if (!table.__bound) {
     table.__bound = true;
     table.addEventListener('click', function(e){
@@ -790,6 +802,7 @@ function renderModels(){
       if (!tr) return;
       const m = tr.getAttribute('data-model');
       state.model = (state.model === m) ? 'all' : m;
+      logState.page = 1;
       renderAll();
     });
   }
@@ -1059,6 +1072,12 @@ function renderLogs(){
   document.getElementById('logPage').textContent = '第 ' + logState.page + ' / ' + pages + ' 页';
   document.getElementById('logPrev').disabled = logState.page <= 1;
   document.getElementById('logNext').disabled = logState.page >= pages;
+  logPages = pages;
+  const jump = document.getElementById('logJump');
+  if (jump) {
+    jump.max = pages;
+    jump.placeholder = '1-' + pages;
+  }
 }
 
 document.getElementById('logPrev').onclick = function(){
@@ -1066,6 +1085,19 @@ document.getElementById('logPrev').onclick = function(){
 };
 document.getElementById('logNext').onclick = function(){
   logState.page++; renderLogs();
+};
+function jumpToPage(){
+  const inp = document.getElementById('logJump');
+  let n = parseInt(inp.value, 10);
+  if (!n || n < 1) return;
+  if (n > logPages) n = logPages;
+  logState.page = n;
+  inp.value = '';
+  renderLogs();
+}
+document.getElementById('logGo').onclick = jumpToPage;
+document.getElementById('logJump').onkeydown = function(e){
+  if (e.key === 'Enter') jumpToPage();
 };
 
 /* ---------- 渲染全部 ---------- */

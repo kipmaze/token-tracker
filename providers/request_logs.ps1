@@ -187,6 +187,9 @@ function Get-TraeRequestLogs {
     return $rows
 }
 
+# Codex 会话里 source 为这些值的，视为在编辑器（Trae 等 VS Code 兼容宿主）里发起，计入 Trae
+$script:CodexTraeSources = @('vscode', 'trae', 'trae-cn')
+
 function Get-CodexRequestLogs {
     param([string]$Root, [datetime]$Cutoff, [hashtable]$Cache, [hashtable]$Next)
     $rows = New-Object System.Collections.ArrayList
@@ -209,6 +212,8 @@ function Get-CodexRequestLogs {
         $turnStart = @{}
         $lastToken = @{}
         $currentModel = ''
+        $agentName = 'Codex'
+        $metaDone = $false
         $fs = $null
         try {
             $fs = [System.IO.File]::Open($f.FullName, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
@@ -219,6 +224,13 @@ function Get-CodexRequestLogs {
                 while ($true) {
                     $line = $reader.ReadLine()
                     if ($null -eq $line) { break }
+                    if (-not $metaDone -and $line.IndexOf('"session_meta"', [StringComparison]::Ordinal) -ge 0) {
+                        $metaDone = $true
+                        # source=vscode 表示会话由 Trae 这类 VS Code 宿主启动，归到 Trae
+                        $src = [regex]::Match($line, '"source"\s*:\s*"([^"]*)"').Groups[1].Value
+                        if ($src -and ($script:CodexTraeSources -contains $src)) { $agentName = 'Trae' }
+                        continue
+                    }
                     if ($line.IndexOf('"task_started"', [StringComparison]::Ordinal) -lt 0 -and
                         $line.IndexOf('"token_usage_record"', [StringComparison]::Ordinal) -lt 0 -and
                         $line.IndexOf('"turn_context"', [StringComparison]::Ordinal) -lt 0 -and
@@ -267,7 +279,8 @@ function Get-CodexRequestLogs {
                     $costInfo = Get-UsageCost -Model $model -InputTokens $inp -CachedTokens $cached -OutputTokens $outp -CacheCreation $cwrite -InputIncludesCached
                     [void]$rows.Add([ordered]@{
                         time = $ts.ToString('yyyy-MM-dd HH:mm:ss')
-                        agent = 'Codex'
+                        agent = $agentName
+                        via = $(if ($agentName -eq 'Trae') { 'codex' } else { $null })
                         model = $model
                         tokens = $total
                         input = $inp
@@ -407,7 +420,7 @@ function Get-PriceTable {
 
 # ---------- 会话文件解析缓存 ----------
 # 只重新解析「长度或修改时间变了」的文件，其余直接复用上次结果，采集耗时可从数秒降到一秒内
-$script:LogCacheVersion = 2
+$script:LogCacheVersion = 3
 $script:LogCachePath = $null
 
 # 当前生效价格表的指纹：价格一变，日志缓存里的成本字段就要重算
