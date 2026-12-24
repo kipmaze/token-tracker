@@ -22,6 +22,7 @@ $script:StartDate = '2026-09-05'
 $script:CcSwitchDb = Join-Path $env:USERPROFILE '.cc-switch\cc-switch.db'
 $script:CodexStateDb = Join-Path $env:USERPROFILE '.codex\state_5.sqlite'
 $script:CodexSessions = Join-Path $env:USERPROFILE '.codex\sessions'
+$script:CodexGapCache = Join-Path $script:LogDir 'codex_gap_cache.json'
 $script:ClaudeProjects = Join-Path $env:USERPROFILE '.claude\projects'
 $script:Trae05Data = if ($Trae05Data) { $Trae05Data } else { Join-Path (Split-Path -Parent $script:Root) '05#points tracker\data.json' }
 if (-not (Test-Path -LiteralPath $script:Trae05Data) -and $env:TOKEN_TRACKER_TRAE05) {
@@ -401,6 +402,31 @@ try {
         [void]$errors.Add($msg)
         Write-Log $msg 'ERROR'
         if ($null -ne $oldData -and $null -ne $oldData.PSObject.Properties['logs']) { $allLogRows = @($oldData.logs) }
+    }
+
+    # cc-switch 停更之后、近 7 天窗口之前的空档（例如 12-13 ~ 12-17）：从 Codex 会话文件补采（含 .jsonl.zst）
+    try {
+        $ccLastDate = $null
+        foreach ($r in $ccRows) {
+            if ([string]$r.agent -ne 'Codex') { continue }
+            $rd = [string]$r.date
+            if ($rd -and ($null -eq $ccLastDate -or $rd -gt $ccLastDate)) { $ccLastDate = $rd }
+        }
+        $localStart = (Get-Date).Date.AddDays(-6)
+        if ($ccLastDate) {
+            $gapStart = [datetime]::ParseExact($ccLastDate, 'yyyy-MM-dd', $script:Inv).AddDays(1)
+            if ($gapStart -lt $localStart) {
+                $gapRows = @(Get-CodexGapLogs -Root $script:CodexSessions -Start $gapStart -EndExclusive $localStart -CachePath $script:CodexGapCache)
+                if ($gapRows.Count -gt 0) {
+                    $allLogRows = @($allLogRows) + @($gapRows)
+                    Write-Log ("Codex 空档补采（{0} ~ {1}）：{2} 条" -f $gapStart.ToString('yyyy-MM-dd'), $localStart.AddDays(-1).ToString('yyyy-MM-dd'), $gapRows.Count)
+                }
+            }
+        }
+    } catch {
+        $msg = 'Codex 空档补采：' + $_.Exception.Message
+        [void]$errors.Add($msg)
+        Write-Log $msg 'ERROR'
     }
     $logRows = @($allLogRows | Select-Object -First 5000)
 

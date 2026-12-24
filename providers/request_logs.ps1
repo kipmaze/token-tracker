@@ -187,6 +187,86 @@ function Get-TraeRequestLogs {
     return $rows
 }
 
+function Read-CodexRolloutLines {
+    # 从 Codex 会话的 JSONL 文本流中解析 token_usage_record，写入 $Rows（可限定 [Cutoff, Until) 时间窗）
+    param(
+        [System.IO.TextReader]$Reader,
+        [System.Collections.ArrayList]$Rows,
+        [datetime]$Cutoff,
+        [datetime]$Until = [datetime]::MaxValue
+    )
+    $turnStart = @{}
+    $lastToken = @{}
+    $currentModel = ''
+    while ($true) {
+        $line = $Reader.ReadLine()
+        if ($null -eq $line) { break }
+        if ($line.IndexOf('"task_started"', [StringComparison]::Ordinal) -lt 0 -and
+            $line.IndexOf('"token_usage_record"', [StringComparison]::Ordinal) -lt 0 -and
+            $line.IndexOf('"turn_context"', [StringComparison]::Ordinal) -lt 0 -and
+            $line.IndexOf('"thread_settings_applied"', [StringComparison]::Ordinal) -lt 0) { continue }
+        $o = $null
+        try { $o = $line | ConvertFrom-Json } catch { continue }
+        if ($o.type -eq 'turn_context' -and $null -ne $o.payload -and -not [string]::IsNullOrWhiteSpace([string]$o.payload.model)) {
+            $currentModel = [string]$o.payload.model
+            continue
+        }
+        if ($o.type -eq 'event_msg' -and $null -ne $o.payload -and [string]$o.payload.type -eq 'thread_settings_applied') {
+            $tsModel = [string]$o.payload.thread_settings.model
+            if (-not [string]::IsNullOrWhiteSpace($tsModel)) { $currentModel = $tsModel }
+            continue
+        }
+        $ts = ConvertTo-LogTime ([string]$o.timestamp)
+        if ($null -eq $ts) { continue }
+        if ($o.type -eq 'event_msg' -and $null -ne $o.payload -and [string]$o.payload.type -eq 'task_started') {
+            $tid = [string]$o.payload.turn_id
+            if ($tid) { $turnStart[$tid] = $ts }
+            continue
+        }
+        if ($o.type -ne 'token_usage_record') { continue }
+        if ($ts -lt $Cutoff) { continue }
+        if ($ts -ge $Until) { continue }
+        $tid = [string]$o.payload.turn_id
+        $model = [string]$o.payload.model
+        if ([string]::IsNullOrWhiteSpace($model)) { $model = $currentModel }
+        if ([string]::IsNullOrWhiteSpace($model)) { $model = '未标注模型' }
+        $inp = 0L; $cached = 0L; $outp = 0L; $cwrite = 0L; $total = 0L
+        $u = $o.payload.usage
+        if ($null -ne $u) {
+            if ($null -ne $u.input_tokens) { $inp = [long]$u.input_tokens }
+            if ($null -ne $u.cached_input_tokens) { $cached = [long]$u.cached_input_tokens }
+            if ($null -ne $u.cache_write_input_tokens) { $cwrite = [long]$u.cache_write_input_tokens }
+            if ($null -ne $u.output_tokens) { $outp = [long]$u.output_tokens }
+            if ($null -ne $u.total_tokens) { $total = [long]$u.total_tokens }
+        }
+        if ($total -le 0) { $total = $inp + $outp }
+        $latency = $null
+        if ($tid -and $lastToken.ContainsKey($tid)) {
+            $latency = [int][Math]::Round(($ts - $lastToken[$tid]).TotalMilliseconds)
+        } elseif ($tid -and $turnStart.ContainsKey($tid)) {
+            $latency = [int][Math]::Round(($ts - $turnStart[$tid]).TotalMilliseconds)
+        }
+        if ($tid) { $lastToken[$tid] = $ts }
+        $costInfo = Get-UsageCost -Model $model -InputTokens $inp -CachedTokens $cached -OutputTokens $outp -CacheCreation $cwrite -InputIncludesCached
+        [void]$Rows.Add([ordered]@{
+            time = $ts.ToString('yyyy-MM-dd HH:mm:ss')
+            agent = 'Codex'
+            model = $model
+            tokens = $total
+            input = $inp
+            output = $outp
+            cache_read = $cached
+            cache_creation = $cwrite
+            prompt_base = $inp
+            credits = $null
+            cost_usd = $(if ($null -ne $costInfo) { $costInfo.cost } else { $null })
+            cost_basis = $(if ($null -ne $costInfo) { $costInfo.basis } else { 'none' })
+            cost_cny = $null
+            latency_ms = $latency
+        })
+    }
+}
+
 function Get-CodexRequestLogs {
     param([string]$Root, [datetime]$Cutoff, [hashtable]$Cache, [hashtable]$Next)
     $rows = New-Object System.Collections.ArrayList
@@ -206,9 +286,6 @@ function Get-CodexRequestLogs {
             continue
         }
         $fileStart = $rows.Count
-        $turnStart = @{}
-        $lastToken = @{}
-        $currentModel = ''
         $fs = $null
         try {
             $fs = [System.IO.File]::Open($f.FullName, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
@@ -216,72 +293,7 @@ function Get-CodexRequestLogs {
         try {
             $reader = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::UTF8)
             try {
-                while ($true) {
-                    $line = $reader.ReadLine()
-                    if ($null -eq $line) { break }
-                    if ($line.IndexOf('"task_started"', [StringComparison]::Ordinal) -lt 0 -and
-                        $line.IndexOf('"token_usage_record"', [StringComparison]::Ordinal) -lt 0 -and
-                        $line.IndexOf('"turn_context"', [StringComparison]::Ordinal) -lt 0 -and
-                        $line.IndexOf('"thread_settings_applied"', [StringComparison]::Ordinal) -lt 0) { continue }
-                    $o = $null
-                    try { $o = $line | ConvertFrom-Json } catch { continue }
-                    if ($o.type -eq 'turn_context' -and $null -ne $o.payload -and -not [string]::IsNullOrWhiteSpace([string]$o.payload.model)) {
-                        $currentModel = [string]$o.payload.model
-                        continue
-                    }
-                    if ($o.type -eq 'event_msg' -and $null -ne $o.payload -and [string]$o.payload.type -eq 'thread_settings_applied') {
-                        $tsModel = [string]$o.payload.thread_settings.model
-                        if (-not [string]::IsNullOrWhiteSpace($tsModel)) { $currentModel = $tsModel }
-                        continue
-                    }
-                    $ts = ConvertTo-LogTime ([string]$o.timestamp)
-                    if ($null -eq $ts) { continue }
-                    if ($o.type -eq 'event_msg' -and $null -ne $o.payload -and [string]$o.payload.type -eq 'task_started') {
-                        $tid = [string]$o.payload.turn_id
-                        if ($tid) { $turnStart[$tid] = $ts }
-                        continue
-                    }
-                    if ($o.type -ne 'token_usage_record') { continue }
-                    if ($ts -lt $Cutoff) { continue }
-                    $tid = [string]$o.payload.turn_id
-                    $model = [string]$o.payload.model
-                    if ([string]::IsNullOrWhiteSpace($model)) { $model = $currentModel }
-                    if ([string]::IsNullOrWhiteSpace($model)) { $model = '未标注模型' }
-                    $inp = 0L; $cached = 0L; $outp = 0L; $cwrite = 0L; $total = 0L
-                    $u = $o.payload.usage
-                    if ($null -ne $u) {
-                        if ($null -ne $u.input_tokens) { $inp = [long]$u.input_tokens }
-                        if ($null -ne $u.cached_input_tokens) { $cached = [long]$u.cached_input_tokens }
-                        if ($null -ne $u.cache_write_input_tokens) { $cwrite = [long]$u.cache_write_input_tokens }
-                        if ($null -ne $u.output_tokens) { $outp = [long]$u.output_tokens }
-                        if ($null -ne $u.total_tokens) { $total = [long]$u.total_tokens }
-                    }
-                    if ($total -le 0) { $total = $inp + $outp }
-                    $latency = $null
-                    if ($tid -and $lastToken.ContainsKey($tid)) {
-                        $latency = [int][Math]::Round(($ts - $lastToken[$tid]).TotalMilliseconds)
-                    } elseif ($tid -and $turnStart.ContainsKey($tid)) {
-                        $latency = [int][Math]::Round(($ts - $turnStart[$tid]).TotalMilliseconds)
-                    }
-                    if ($tid) { $lastToken[$tid] = $ts }
-                    $costInfo = Get-UsageCost -Model $model -InputTokens $inp -CachedTokens $cached -OutputTokens $outp -CacheCreation $cwrite -InputIncludesCached
-                    [void]$rows.Add([ordered]@{
-                        time = $ts.ToString('yyyy-MM-dd HH:mm:ss')
-                        agent = 'Codex'
-                        model = $model
-                        tokens = $total
-                        input = $inp
-                        output = $outp
-                        cache_read = $cached
-                        cache_creation = $cwrite
-                        prompt_base = $inp
-                        credits = $null
-                        cost_usd = $(if ($null -ne $costInfo) { $costInfo.cost } else { $null })
-                        cost_basis = $(if ($null -ne $costInfo) { $costInfo.basis } else { 'none' })
-                        cost_cny = $null
-                        latency_ms = $latency
-                    })
-                }
+                Read-CodexRolloutLines -Reader $reader -Rows $rows -Cutoff $Cutoff
             } finally { $reader.Dispose() }
         } finally { $fs.Dispose() }
         if ($null -ne $Next) {
@@ -289,6 +301,97 @@ function Get-CodexRequestLogs {
             if ($rows.Count -gt $fileStart) { $fresh = @($rows[$fileStart..($rows.Count - 1)]) }
             $Next[$f.FullName] = @{ len = [long]$f.Length; mtime = [long]$f.LastWriteTimeUtc.Ticks; rows = $fresh }
         }
+    }
+    return $rows
+}
+
+function Get-CodexGapLogs {
+    # 补采 cc-switch 停更之后、本地 7 天窗口之前的日子（如 2026-12-13 ~ 12-17）
+    # Codex 会把旧会话压成 .jsonl.zst，这里用 Node 的 zstd 解压后按同一规则解析，并按文件缓存
+    param([string]$Root, [datetime]$Start, [datetime]$EndExclusive, [string]$CachePath)
+    $rows = New-Object System.Collections.ArrayList
+    if (-not (Test-Path -LiteralPath $Root)) { return $rows }
+    if ($EndExclusive -le $Start) { return $rows }
+    $cacheFiles = @{}
+    if ($CachePath -and (Test-Path -LiteralPath $CachePath)) {
+        try {
+            $obj = [System.IO.File]::ReadAllText($CachePath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+            if ([int]$obj.version -eq 1 -and [string]$obj.prices -eq (Get-PriceSignature)) {
+                foreach ($p in $obj.files.PSObject.Properties) {
+                    $e = $p.Value
+                    $cacheFiles[$p.Name] = @{ len = [long]$e.len; mtime = [long]$e.mtime; rows = @($e.rows) }
+                }
+            }
+        } catch { }
+    }
+    $next = @{}
+    $node = $null
+    $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
+    if ($null -ne $nodeCmd) { $node = $nodeCmd.Source }
+    $zstScript = 'const z=require(''zlib''),fs=require(''fs'');process.stdout.write(z.zstdDecompressSync(fs.readFileSync(process.env.CODEX_ZST_FILE)));'
+    $day = $Start.Date
+    while ($day -lt $EndExclusive.Date) {
+        $dir = Join-Path $Root ($day.ToString('yyyy') + '\' + $day.ToString('MM') + '\' + $day.ToString('dd'))
+        if (Test-Path -LiteralPath $dir) {
+            $files = @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -like '*.jsonl' -or $_.Name -like '*.jsonl.zst' })
+            foreach ($f in $files) {
+                $key = $f.FullName
+                $cached = $null
+                if ($cacheFiles.ContainsKey($key)) { $cached = $cacheFiles[$key] }
+                if ($null -ne $cached -and [long]$cached.len -eq [long]$f.Length -and [long]$cached.mtime -eq [long]$f.LastWriteTimeUtc.Ticks) {
+                    foreach ($r in @($cached.rows)) { if ($null -ne $r) { [void]$rows.Add($r) } }
+                    $next[$key] = $cached
+                    continue
+                }
+                $fileStart = $rows.Count
+                $reader = $null
+                $proc = $null
+                try {
+                    if ($f.Name -like '*.zst') {
+                        if (-not $node) { continue }
+                        $psi = New-Object System.Diagnostics.ProcessStartInfo
+                        $psi.FileName = $node
+                        $psi.Arguments = '-e "' + $zstScript + '"'
+                        $psi.UseShellExecute = $false
+                        $psi.RedirectStandardOutput = $true
+                        $psi.RedirectStandardError = $true
+                        $psi.CreateNoWindow = $true
+                        $psi.EnvironmentVariables['CODEX_ZST_FILE'] = $f.FullName
+                        $proc = [System.Diagnostics.Process]::Start($psi)
+                        $reader = New-Object System.IO.StreamReader($proc.StandardOutput.BaseStream, [System.Text.Encoding]::UTF8)
+                    } else {
+                        $fs = [System.IO.File]::Open($f.FullName, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+                        $reader = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::UTF8)
+                    }
+                    Read-CodexRolloutLines -Reader $reader -Rows $rows -Cutoff $Start -Until $EndExclusive
+                } catch { } finally {
+                    if ($null -ne $reader) { try { $reader.Dispose() } catch { } }
+                    if ($null -ne $proc) {
+                        try {
+                            if (-not $proc.HasExited) { [void]$proc.WaitForExit(5000) }
+                            $proc.Dispose()
+                        } catch { }
+                    }
+                }
+                $fresh = @()
+                if ($rows.Count -gt $fileStart) { $fresh = @($rows[$fileStart..($rows.Count - 1)]) }
+                $next[$key] = @{ len = [long]$f.Length; mtime = [long]$f.LastWriteTimeUtc.Ticks; rows = $fresh }
+            }
+        }
+        $day = $day.AddDays(1)
+    }
+    if ($CachePath) {
+        try {
+            $payload = [ordered]@{
+                version  = 1
+                saved_at = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
+                prices   = Get-PriceSignature
+                files    = $next
+            }
+            $json = $payload | ConvertTo-Json -Depth 8 -Compress
+            [System.IO.File]::WriteAllText($CachePath, $json, (New-Object System.Text.UTF8Encoding($false)))
+        } catch { }
     }
     return $rows
 }
