@@ -428,7 +428,10 @@ try {
         [void]$errors.Add($msg)
         Write-Log $msg 'ERROR'
     }
-    $logRows = @($allLogRows | Select-Object -First 5000)
+    # 日志列表：Trae 明细全量保留（来自 05 的全部历史），Codex/Claude 仍取最新 5000 条
+    $traeLogRows = @($allLogRows | Where-Object { $null -ne $_ -and [string]$_.agent -eq 'Trae' })
+    $otherLogRows = @($allLogRows | Where-Object { $null -ne $_ -and [string]$_.agent -ne 'Trae' } | Select-Object -First 5000)
+    $logRows = @(@($traeLogRows + $otherLogRows) | Sort-Object { [string]$_.time } -Descending)
 
     # 近 7 天 Codex/Claude 汇总优先用本地日志；本地日志少于 cc-switch 的日期仍保留 cc-switch
     $localAgg = @{}

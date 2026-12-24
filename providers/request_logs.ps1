@@ -584,7 +584,8 @@ function Get-RequestLogs {
     )
     $cutoff = (Get-Date).Date.AddDays(-($Days - 1))
     $all = New-Object System.Collections.ArrayList
-    try { foreach ($l in @(Get-TraeRequestLogs -DataPath $Trae05Data -Cutoff $cutoff)) { [void]$all.Add($l) } } catch { }
+    # Trae 明细来自 05 的全量历史日志，不再按近 7 天截断
+    try { foreach ($l in @(Get-TraeRequestLogs -DataPath $Trae05Data -Cutoff ([datetime]::MinValue))) { [void]$all.Add($l) } } catch { }
     $cache = Read-LogCache
     $next = @{}
     try { foreach ($l in @(Get-CodexRequestLogs -Root $CodexRoot -Cutoff $cutoff -Cache $cache.files -Next $next)) { [void]$all.Add($l) } } catch { }
