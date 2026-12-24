@@ -20,7 +20,7 @@
   color-scheme:dark;
   --bg:#0d1117; --panel:#161b22; --panel2:#1c2128; --border:#30363d; --text:#e6edf3; --muted:#8b949e;
   --blue:#58a6ff; --green:#3fb950; --purple:#bc8cff; --orange:#d29922; --red:#f85149;
-  --l0:#161b22; --l1:#0e2a47; --l2:#123f6b; --l3:#1a5b9a; --l4:#2f81f7;
+  --l0:#161b22; --l1:#0e2a47; --l2:#134a7d; --l3:#1a6bb5; --l4:#2a8ef2; --l5:#58b4ff; --l6:#9fdcff;
   --head:#c9d1d9; --tip-bg:#1f242c; --hover-border:#484f58; --row:#21262d; --bar:#21262d;
   --cell-line:rgba(255,255,255,.04); --footer:#6e7681; --mask:rgba(0,0,0,.68);
   --err-border:#6e2a2a; --err-bg:#2d1214; --err-text:#ffb4ae;
@@ -30,7 +30,7 @@ html[data-theme="light"]{
   color-scheme:light;
   --bg:#ffffff; --panel:#f6f8fa; --panel2:#eef1f4; --border:#d0d7de; --text:#1f2328; --muted:#656d76;
   --blue:#0969da; --green:#1a7f37; --purple:#8250df; --orange:#9a6700; --red:#cf222e;
-  --l0:#ebedf0; --l1:#c6e6ff; --l2:#7cc4ff; --l3:#3a9bff; --l4:#0969da;
+  --l0:#ebedf0; --l1:#dbeeff; --l2:#b3dcff; --l3:#7ebfff; --l4:#429cf5; --l5:#1575d8; --l6:#0a52a8;
   --head:#1f2328; --tip-bg:#ffffff; --hover-border:#8c959f; --row:#eaeef2; --bar:#eaeef2;
   --cell-line:rgba(0,0,0,.06); --footer:#8c959f; --mask:rgba(31,35,40,.35);
   --err-border:#ff8182; --err-bg:#ffebe9; --err-text:#a40e26;
@@ -82,10 +82,11 @@ h1{font-size:22px;margin:0 0 4px;letter-spacing:.3px}
 .cell{width:14px;height:14px;border-radius:3px;background:var(--l0);outline:1px solid var(--cell-line);outline-offset:-1px;cursor:default;position:relative;transition:opacity .15s ease}
 .cell.in{cursor:pointer}
 .cell.in:hover{outline:1px solid rgba(88,166,255,.5)}
-.cell.l1{background:var(--l1)} .cell.l2{background:var(--l2)} .cell.l3{background:var(--l3)} .cell.l4{background:var(--l4)}
+.cell.l1{background:var(--l1)} .cell.l2{background:var(--l2)} .cell.l3{background:var(--l3)} .cell.l4{background:var(--l4)} .cell.l5{background:var(--l5)} .cell.l6{background:var(--l6)}
 .cell.out{background:transparent;outline:none}
 .cell.dim{opacity:.55}
 .legend{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px;margin-top:8px;justify-content:center}
+.legend-note{margin-top:6px;text-align:center;color:var(--footer);font-size:11px;line-height:1.5}
 .usage-flex{display:flex;gap:28px;align-items:flex-start;flex-wrap:wrap}
 .usage-heat{flex:0 1 auto;max-width:100%}
 .usage-spark{flex:1 1 260px;min-width:220px;max-width:520px}
@@ -206,8 +207,9 @@ footer{color:var(--footer);font-size:11px;text-align:center;margin-top:24px;line
           </div>
         </div>
         <div class="legend" id="legend">
-          <span>少</span><span class="cell l0" data-lv="0"></span><span class="cell l1" data-lv="1"></span><span class="cell l2" data-lv="2"></span><span class="cell l3" data-lv="3"></span><span class="cell l4" data-lv="4"></span><span>多</span>
+          <span>少</span><span class="cell l0" data-lv="0"></span><span class="cell l1" data-lv="1"></span><span class="cell l2" data-lv="2"></span><span class="cell l3" data-lv="3"></span><span class="cell l4" data-lv="4"></span><span class="cell l5" data-lv="5"></span><span class="cell l6" data-lv="6"></span><span>多</span>
         </div>
+        <div class="legend-note" id="legendNote"></div>
       </div>
       <div class="usage-spark">
         <div class="spark-head"><span>近 7 天</span><b id="sparkSum"></b></div>
@@ -512,24 +514,29 @@ function heatValue(day){
   return Number(day.tokens || 0) + Number(day.credits || 0) * s;
 }
 
-const HEAT_STEPS = [10e6, 50e6, 200e6];
+// 固定 token 当量区间：10M / 50M / 150M / 400M / 800M，共 6 档用量 + 1 档无记录
+const HEAT_STEPS = [10e6, 50e6, 150e6, 400e6, 800e6];
+const HEAT_NAMES = ['无记录', '极少', '偏少', '中等', '较高', '很高', '极高'];
 
 function heatLevelOf(v){
   if (!(v > 0)) return 0;
-  if (v < HEAT_STEPS[0]) return 1;
-  if (v < HEAT_STEPS[1]) return 2;
-  if (v < HEAT_STEPS[2]) return 3;
-  return 4;
+  for (let i = 0; i < HEAT_STEPS.length; i++) {
+    if (v < HEAT_STEPS[i]) return i + 1;
+  }
+  return HEAT_STEPS.length + 1;
 }
 
-function fmtStep(n){ return (n / 1e6) + 'M'; }
+function fmtStep(n){
+  if (n >= 1e9) return (n / 1e9) + 'B';
+  return (n / 1e6) + 'M';
+}
 
 function heatRangeText(lv){
   if (lv <= 0) return '当天无任何用量';
+  const last = HEAT_STEPS.length - 1;
+  if (lv > HEAT_STEPS.length) return '≥ ' + fmtStep(HEAT_STEPS[last]) + ' tokens';
   if (lv === 1) return '＜ ' + fmtStep(HEAT_STEPS[0]) + ' tokens';
-  if (lv === 2) return fmtStep(HEAT_STEPS[0]) + ' – ' + fmtStep(HEAT_STEPS[1]) + ' tokens';
-  if (lv === 3) return fmtStep(HEAT_STEPS[1]) + ' – ' + fmtStep(HEAT_STEPS[2]) + ' tokens';
-  return '≥ ' + fmtStep(HEAT_STEPS[2]) + ' tokens';
+  return fmtStep(HEAT_STEPS[lv - 2]) + ' – ' + fmtStep(HEAT_STEPS[lv - 1]) + ' tokens';
 }
 
 function renderHeatmap(){
@@ -592,6 +599,15 @@ function renderHeatmap(){
     }
     months.appendChild(label);
   }
+  const note = document.getElementById('legendNote');
+  if (note) {
+    const parts = ['＜' + fmtStep(HEAT_STEPS[0])];
+    for (let i = 0; i < HEAT_STEPS.length - 1; i++) {
+      parts.push(fmtStep(HEAT_STEPS[i]) + '–' + fmtStep(HEAT_STEPS[i + 1]));
+    }
+    parts.push('≥' + fmtStep(HEAT_STEPS[HEAT_STEPS.length - 1]));
+    note.textContent = '用量分档（token 当量，Trae 积分按比例折算）：' + parts.join(' / ') + '；鼠标移到色块或图例可看对应区间';
+  }
   renderSparkUI(scores);
   bindLegendTip();
 }
@@ -600,7 +616,7 @@ function bindLegendTip(){
   const lg = document.getElementById('legend');
   if (!lg || lg.__bound) return;
   lg.__bound = true;
-  const names = ['无记录', '少', '较少', '较多', '多'];
+  const names = HEAT_NAMES;
   lg.addEventListener('mouseover', function(e){
     const c = e.target && e.target.closest ? e.target.closest('.cell[data-lv]') : null;
     if (!c) return;

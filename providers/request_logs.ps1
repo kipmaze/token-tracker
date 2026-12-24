@@ -306,17 +306,24 @@ function Get-CodexRequestLogs {
 }
 
 function Get-CodexGapLogs {
-    # 补采 cc-switch 停更之后、本地 7 天窗口之前的日子（如 2026-12-13 ~ 12-17）
+    # 补采 cc-switch 缺口的日子（轮转清掉的历史日期、停更后的空档）：从 Codex 本地会话解析
     # Codex 会把旧会话压成 .jsonl.zst，这里用 Node 的 zstd 解压后按同一规则解析，并按文件缓存
-    param([string]$Root, [datetime]$Start, [datetime]$EndExclusive, [string]$CachePath)
+    param(
+        [string]$Root,
+        [datetime[]]$Days,
+        [string]$CachePath,
+        [datetime]$Cutoff = [datetime]::MinValue,
+        [datetime]$Until = [datetime]::MaxValue
+    )
     $rows = New-Object System.Collections.ArrayList
     if (-not (Test-Path -LiteralPath $Root)) { return $rows }
-    if ($EndExclusive -le $Start) { return $rows }
+    $dayList = @($Days | Where-Object { $null -ne $_ } | Sort-Object)
+    if ($dayList.Count -eq 0) { return $rows }
     $cacheFiles = @{}
     if ($CachePath -and (Test-Path -LiteralPath $CachePath)) {
         try {
             $obj = [System.IO.File]::ReadAllText($CachePath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
-            if ([int]$obj.version -eq 1 -and [string]$obj.prices -eq (Get-PriceSignature)) {
+            if ([int]$obj.version -eq 2 -and [string]$obj.prices -eq (Get-PriceSignature)) {
                 foreach ($p in $obj.files.PSObject.Properties) {
                     $e = $p.Value
                     $cacheFiles[$p.Name] = @{ len = [long]$e.len; mtime = [long]$e.mtime; rows = @($e.rows) }
@@ -325,12 +332,13 @@ function Get-CodexGapLogs {
         } catch { }
     }
     $next = @{}
+    foreach ($k in $cacheFiles.Keys) { $next[$k] = $cacheFiles[$k] }
     $node = $null
     $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
     if ($null -ne $nodeCmd) { $node = $nodeCmd.Source }
     $zstScript = 'const z=require(''zlib''),fs=require(''fs'');process.stdout.write(z.zstdDecompressSync(fs.readFileSync(process.env.CODEX_ZST_FILE)));'
-    $day = $Start.Date
-    while ($day -lt $EndExclusive.Date) {
+    foreach ($day in $dayList) {
+        $day = $day.Date
         $dir = Join-Path $Root ($day.ToString('yyyy') + '\' + $day.ToString('MM') + '\' + $day.ToString('dd'))
         if (Test-Path -LiteralPath $dir) {
             $files = @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue |
@@ -364,7 +372,7 @@ function Get-CodexGapLogs {
                         $fs = [System.IO.File]::Open($f.FullName, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
                         $reader = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::UTF8)
                     }
-                    Read-CodexRolloutLines -Reader $reader -Rows $rows -Cutoff $Start -Until $EndExclusive
+                    Read-CodexRolloutLines -Reader $reader -Rows $rows -Cutoff $Cutoff -Until $Until
                 } catch { } finally {
                     if ($null -ne $reader) { try { $reader.Dispose() } catch { } }
                     if ($null -ne $proc) {
@@ -379,12 +387,11 @@ function Get-CodexGapLogs {
                 $next[$key] = @{ len = [long]$f.Length; mtime = [long]$f.LastWriteTimeUtc.Ticks; rows = $fresh }
             }
         }
-        $day = $day.AddDays(1)
     }
     if ($CachePath) {
         try {
             $payload = [ordered]@{
-                version  = 1
+                version  = 2
                 saved_at = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
                 prices   = Get-PriceSignature
                 files    = $next

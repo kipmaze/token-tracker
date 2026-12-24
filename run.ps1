@@ -404,22 +404,34 @@ try {
         if ($null -ne $oldData -and $null -ne $oldData.PSObject.Properties['logs']) { $allLogRows = @($oldData.logs) }
     }
 
-    # cc-switch 停更之后、近 7 天窗口之前的空档（例如 12-13 ~ 12-17）：从 Codex 会话文件补采（含 .jsonl.zst）
+    # cc-switch 轮转清掉的历史日期、停更后的空档：从 Codex 本地会话补采（含 .jsonl.zst）
+    # 覆盖范围：cc-switch 日聚合（rollup）最后一天之后 ~ 本地近 7 天窗口之前；只采 cc-switch 当前没有 Codex 记录的日子
     try {
-        $ccLastDate = $null
-        foreach ($r in $ccRows) {
-            if ([string]$r.agent -ne 'Codex') { continue }
-            $rd = [string]$r.date
-            if ($rd -and ($null -eq $ccLastDate -or $rd -gt $ccLastDate)) { $ccLastDate = $rd }
-        }
         $localStart = (Get-Date).Date.AddDays(-6)
-        if ($ccLastDate) {
-            $gapStart = [datetime]::ParseExact($ccLastDate, 'yyyy-MM-dd', $script:Inv).AddDays(1)
-            if ($gapStart -lt $localStart) {
-                $gapRows = @(Get-CodexGapLogs -Root $script:CodexSessions -Start $gapStart -EndExclusive $localStart -CachePath $script:CodexGapCache)
+        $ccRollupLast = $null
+        $ccCodexDays = @{}
+        foreach ($r in $ccRows) {
+            $rd = [string]$r.date
+            if (-not $rd) { continue }
+            if ([string]$r.source -eq 'ccswitch-rollup') {
+                if ($null -eq $ccRollupLast -or $rd -gt $ccRollupLast) { $ccRollupLast = $rd }
+            } elseif ([string]$r.agent -eq 'Codex') {
+                $ccCodexDays[$rd] = $true
+            }
+        }
+        if ($ccRollupLast) {
+            $gapStart = [datetime]::ParseExact($ccRollupLast, 'yyyy-MM-dd', $script:Inv).AddDays(1)
+            $gapDays = New-Object System.Collections.ArrayList
+            $d = $gapStart
+            while ($d -lt $localStart) {
+                if (-not $ccCodexDays.ContainsKey($d.ToString('yyyy-MM-dd'))) { [void]$gapDays.Add($d) }
+                $d = $d.AddDays(1)
+            }
+            if ($gapDays.Count -gt 0) {
+                $gapRows = @(Get-CodexGapLogs -Root $script:CodexSessions -Days @($gapDays) -Cutoff ([datetime]::MinValue) -Until $localStart -CachePath $script:CodexGapCache)
                 if ($gapRows.Count -gt 0) {
                     $allLogRows = @($allLogRows) + @($gapRows)
-                    Write-Log ("Codex 空档补采（{0} ~ {1}）：{2} 条" -f $gapStart.ToString('yyyy-MM-dd'), $localStart.AddDays(-1).ToString('yyyy-MM-dd'), $gapRows.Count)
+                    Write-Log ("Codex 空档补采（{0} 天，{1} ~ {2} 间缺 cc-switch 的日子）：{3} 条" -f $gapDays.Count, $gapStart.ToString('yyyy-MM-dd'), $localStart.AddDays(-1).ToString('yyyy-MM-dd'), $gapRows.Count)
                 }
             }
         }
