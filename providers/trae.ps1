@@ -34,15 +34,24 @@ function Get-TraeFrom05 {
             try { $cost = [double]$m.cost } catch { }
             try { $sessions = [int]$m.sessions } catch { }
             if ($credits -eq 0 -and $cost -eq 0) { continue }
+            # 新计费通道（2026-12-22 晚起）能拿到 token 明细；旧账单里的消息没有 token
+            $tk = 0L; $inp = 0L; $outp = 0L; $crd = 0L; $cwr = 0L
+            if ($null -ne $m.PSObject.Properties['tokens'] -and $null -ne $m.tokens) { $tk = [long]$m.tokens }
+            if ($null -ne $m.PSObject.Properties['input'] -and $null -ne $m.input) { $inp = [long]$m.input }
+            if ($null -ne $m.PSObject.Properties['output'] -and $null -ne $m.output) { $outp = [long]$m.output }
+            if ($null -ne $m.PSObject.Properties['cache_read'] -and $null -ne $m.cache_read) { $crd = [long]$m.cache_read }
+            if ($null -ne $m.PSObject.Properties['cache_creation'] -and $null -ne $m.cache_creation) { $cwr = [long]$m.cache_creation }
+            $hasTok = ($tk -gt 0)
             [void]$rows.Add(@{
                 date = $date
                 agent = 'Trae'
                 model = [string]$mp.Name
-                tokens = $null
-                input = $null
-                output = $null
-                cache_read = $null
-                cache_creation = $null
+                tokens = $(if ($hasTok) { $tk } else { $null })
+                input = $(if ($hasTok) { $inp } else { $null })
+                output = $(if ($hasTok) { $outp } else { $null })
+                cache_read = $(if ($hasTok) { $crd } else { $null })
+                cache_creation = $(if ($hasTok) { $cwr } else { $null })
+                prompt_base = $(if ($hasTok) { $inp } else { $null })
                 requests = $sessions
                 sessions = $sessions
                 cost_usd = $null

@@ -172,12 +172,24 @@ function Get-TraeRequestLogs {
         try {
             if ([datetime]::ParseExact($time, 'yyyy-MM-dd HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture) -lt $Cutoff) { continue }
         } catch { continue }
+        $tok = $null; $inp = $null; $outp = $null; $crd = $null; $cwr = $null
+        if ($null -ne $l.PSObject.Properties['tokens'] -and $null -ne $l.tokens) {
+            $tok = [long]$l.tokens
+            if ($null -ne $l.PSObject.Properties['input'] -and $null -ne $l.input) { $inp = [long]$l.input }
+            if ($null -ne $l.PSObject.Properties['output'] -and $null -ne $l.output) { $outp = [long]$l.output }
+            if ($null -ne $l.PSObject.Properties['cache_read'] -and $null -ne $l.cache_read) { $crd = [long]$l.cache_read }
+            if ($null -ne $l.PSObject.Properties['cache_creation'] -and $null -ne $l.cache_creation) { $cwr = [long]$l.cache_creation }
+        }
         [void]$rows.Add([ordered]@{
             time = $time
             agent = 'Trae'
             model = [string]$l.model
             task = [string]$l.task
-            tokens = $null
+            tokens = $tok
+            input = $inp
+            output = $outp
+            cache_read = $crd
+            cache_creation = $cwr
             credits = $l.credits
             cost_usd = $null
             cost_cny = $l.cost_cny

@@ -70,7 +70,7 @@ h1{font-size:22px;margin:0 0 4px;letter-spacing:.3px}
 .chip:hover{color:var(--text);border-color:var(--hover-border)}
 .chip.active{background:#1f6feb;border-color:#1f6feb;color:#fff}
 .heat-scroll{overflow-x:auto;padding-bottom:4px}
-.heat{display:flex;gap:8px;align-items:flex-start;width:max-content;margin:0 auto}
+.heat{display:flex;gap:8px;align-items:flex-start;width:max-content;margin:0}
 .heat-right{display:flex;flex-direction:column;gap:4px}
 .months{display:flex;gap:3px;height:12px;font-size:10px;line-height:12px;color:var(--muted)}
 .months span{width:14px;flex:none;white-space:nowrap;overflow:visible}
@@ -85,14 +85,14 @@ h1{font-size:22px;margin:0 0 4px;letter-spacing:.3px}
 .cell.l1{background:var(--l1)} .cell.l2{background:var(--l2)} .cell.l3{background:var(--l3)} .cell.l4{background:var(--l4)} .cell.l5{background:var(--l5)} .cell.l6{background:var(--l6)}
 .cell.out{background:transparent;outline:none}
 .cell.dim{opacity:.55}
-.legend{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px;margin-top:8px;justify-content:center}
-.legend-note{margin-top:6px;text-align:center;color:var(--footer);font-size:11px;line-height:1.5}
-.usage-flex{display:flex;gap:28px;align-items:flex-start;flex-wrap:wrap}
-.usage-heat{flex:0 1 auto;max-width:100%}
-.usage-spark{flex:1 1 260px;min-width:220px;max-width:520px}
-.spark-head{display:flex;align-items:baseline;justify-content:space-between;color:var(--muted);font-size:12px;margin-bottom:8px}
+.legend{display:flex;align-items:center;gap:5px;color:var(--muted);font-size:12px;margin-top:10px;justify-content:flex-start;padding-left:28px}
+.legend-note{margin-top:6px;text-align:left;padding-left:28px;color:var(--footer);font-size:11px;line-height:1.5}
+.usage-flex{display:flex;gap:28px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap}
+.usage-heat{flex:1 1 500px;min-width:0}
+.usage-spark{flex:0 0 300px;width:300px;max-width:100%;margin-left:auto}
+.spark-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;color:var(--muted);font-size:12px;margin-bottom:10px;white-space:nowrap}
 .spark-head b{color:var(--text);font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
-.spark-bars{display:flex;align-items:flex-end;gap:5px;height:92px}
+.spark-bars{display:flex;align-items:flex-end;gap:5px;height:96px;border-bottom:1px solid var(--row)}
 .spark-bar{flex:1;min-height:2px;border-radius:3px;background:var(--l2);cursor:pointer;transition:filter .12s ease}
 .spark-bar:hover{filter:brightness(1.35)}
 .spark-bar.dim{opacity:.5}
@@ -471,7 +471,7 @@ function renderCards(){
   const hitRate = t.cachePrompt > 0 ? (t.cacheRead / t.cachePrompt * 100).toFixed(1) + '%' : '—';
   const isTrae = state.filter === 'Trae';
   const cards = [
-    ['总 Token', compact(t.tokens), num(t.tokens) + ' · ' + num(t.days) + ' 天' + (isTrae ? '（Trae 不统计 Token）' : '')],
+    ['总 Token', compact(t.tokens), num(t.tokens) + ' · ' + num(t.days) + ' 天' + (isTrae ? (t.tokens > 0 ? '（Trae 仅 12-22 晚起有 Token 明细）' : '（Trae 不统计 Token）') : '')],
     ['总请求', num(t.requests), '当前区间累计'],
     ['总成本', isTrae ? cny(t.cnySum) : money(t.usd), isTrae ? '按积分折算' : (!isTrae && t.cnySum > 0 ? ('Trae ' + cny(t.cnySum) + ' 另计') : 'Claude / Codex 按模型计价')],
     ['Trae 积分', num(t.credits), t.cnySum > 0 ? cny(t.cnySum) : '积分消耗'],
@@ -503,15 +503,19 @@ function renderChips(){
 function heatValue(day){
   if (!day) return 0;
   const s = heatScale || 1;
+  // Trae 同时有积分和（新计费通道给的）Token 时，热力图只按积分折算，避免重复计数
   if (state.model !== 'all') {
     const x = modelTokensOf(day);
-    return x.tokens + x.credits * s;
+    if (x.credits > 0) return x.credits * s;
+    return x.tokens;
   }
   if (state.filter !== 'all') {
     const a = (day.agents || {})[state.filter] || {};
-    return Number(a.tokens || 0) + Number(a.credits || 0) * s;
+    if (Number(a.credits || 0) > 0) return Number(a.credits || 0) * s;
+    return Number(a.tokens || 0);
   }
-  return Number(day.tokens || 0) + Number(day.credits || 0) * s;
+  const trae = (day.agents || {}).Trae || {};
+  return Math.max(0, Number(day.tokens || 0) - Number(trae.tokens || 0)) + Number(day.credits || 0) * s;
 }
 
 // 固定 token 当量区间：10M / 50M / 150M / 400M / 800M，共 6 档用量 + 1 档无记录
@@ -797,7 +801,7 @@ function renderModels(){
     }
     return '<tr class="model-row' + (state.model === x.model ? ' active' : '') + '" data-model="' + esc(x.model) + '"><td><span class="dot" style="background:' + colorOf(x.agent) + '"></span>' + esc(x.agent) + '</td>' +
       '<td>' + esc(x.model) + (x.estimated ? '<span class="badge">线程级</span>' : '') + '</td>' +
-      '<td class="num">' + (creditBased ? '—' : num(x.tokens)) + '</td>' +
+      '<td class="num">' + (creditBased ? (x.tokens > 0 ? num(x.tokens) : '—') : num(x.tokens)) + '</td>' +
       '<td class="num">' + num(x.requests) + '</td>' +
       '<td class="num">' + costCell + '</td>' +
       '<td class="num">' + (creditBased ? num(x.credits) + ' / ' + cny(x.cost_cny) : '—') + '</td>' +
