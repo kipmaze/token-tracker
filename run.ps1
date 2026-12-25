@@ -55,6 +55,7 @@ function New-AgentAgg {
         cost_usd = 0.0
         credits = 0.0
         cost_cny = 0.0
+        token_requests = 0
         has_tokens = $false
         has_breakdown = $false
         has_prompt_base = $false
@@ -76,6 +77,7 @@ function Add-AgentRow {
     if ($null -ne $Row.cache_creation) { $Agg.cache_creation += [long]$Row.cache_creation; $Agg.has_breakdown = $true }
     if ($null -ne $Row.prompt_base) { $Agg.prompt_base += [long]$Row.prompt_base; $Agg.has_prompt_base = $true }
     $Agg.requests += [int]$Row.requests
+    if ($null -ne $Row.token_requests) { $Agg.token_requests += [int]$Row.token_requests }
     if ($null -ne $Row.sessions) { $Agg.sessions += [int]$Row.sessions }
     if ($null -ne $Row.cost_usd) { $Agg.cost_usd += [double]$Row.cost_usd; $Agg.has_cost_usd = $true }
     if ($null -ne $Row.credits) { $Agg.credits += [double]$Row.credits; $Agg.has_credits = $true }
@@ -201,6 +203,7 @@ function Build-Data {
                 cache_read = $(if ($m.has_breakdown) { $m.cache_read } else { $null })
                 prompt_base = $(if ($m.has_prompt_base) { $m.prompt_base } else { $null })
                 requests = $m.requests
+                token_requests = $m.token_requests
                 cost_usd = $(if ($m.has_cost_usd) { [Math]::Round($m.cost_usd, 6) } else { $null })
                 credits = $(if ($m.has_credits) { [Math]::Round($m.credits, 4) } else { $null })
                 cost_cny = $(if ($m.has_credits) { [Math]::Round($m.cost_cny, 4) } else { $null })
@@ -255,6 +258,7 @@ function Build-Data {
     [void]$notes.Add('Cursor 本地没有 token 用量账本，未纳入统计；Antigravity 未使用。')
     [void]$notes.Add('请求日志与近 7 天汇总优先使用 Trae 官方接口、Codex 本地会话与 Claude 本地转录；本地会话已清理的日期回退到 cc-switch 历史账本。')
     [void]$notes.Add('Codex/Claude 的 token 总量按各自原生口径：Codex 的 cached_input 属于 input 子集，Claude 的 cache_read 单独计入。')
+    [void]$notes.Add('Trae 的 Token 明细仅 2026-12-22 19:02 之后的新计费通道消息有；更早记录只有积分/¥，因此 Trae 行 Token 与请求数分别标注覆盖条数；缓存命中率只统计 Codex / Claude。')
     if (-not [string]::IsNullOrWhiteSpace($script:Trae05GeneratedAt)) {
         [void]$notes.Add('Trae 数据来自 05#points tracker 的 data.json（生成于 ' + $script:Trae05GeneratedAt + '）。')
     }

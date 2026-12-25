@@ -42,6 +42,8 @@ function Get-TraeFrom05 {
             if ($null -ne $m.PSObject.Properties['cache_read'] -and $null -ne $m.cache_read) { $crd = [long]$m.cache_read }
             if ($null -ne $m.PSObject.Properties['cache_creation'] -and $null -ne $m.cache_creation) { $cwr = [long]$m.cache_creation }
             $hasTok = ($tk -gt 0)
+            $tokReq = 0
+            if ($null -ne $m.PSObject.Properties['token_requests'] -and $null -ne $m.token_requests) { $tokReq = [int]$m.token_requests }
             [void]$rows.Add(@{
                 date = $date
                 agent = 'Trae'
@@ -53,6 +55,7 @@ function Get-TraeFrom05 {
                 cache_creation = $(if ($hasTok) { $cwr } else { $null })
                 prompt_base = $(if ($hasTok) { $inp } else { $null })
                 requests = $sessions
+                token_requests = $tokReq
                 sessions = $sessions
                 cost_usd = $null
                 credits = $credits

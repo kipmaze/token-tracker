@@ -403,7 +403,8 @@ function rangeTotals(){
         usd += Number(m.cost_usd || 0);
         credits += Number(m.credits || 0);
         cnySum += Number(m.cost_cny || 0);
-        if (m.prompt_base != null) {
+        // 缓存命中率只统计 Token 覆盖完整的 Codex / Claude；Trae 仅近 3 天有 Token 明细，不计入
+        if (m.prompt_base != null && m.agent !== 'Trae') {
           cacheRead += Number(m.cache_read || 0);
           cachePrompt += Number(m.prompt_base || 0);
         }
@@ -419,7 +420,7 @@ function rangeTotals(){
       usd += Number(a.cost_usd || 0);
       credits += Number(a.credits || 0);
       cnySum += Number(a.cost_cny || 0);
-      if (a.prompt_base != null) {
+      if (a.prompt_base != null && state.filter !== 'Trae') {
         cacheRead += Number(a.cache_read || 0);
         cachePrompt += Number(a.prompt_base || 0);
       }
@@ -433,6 +434,7 @@ function rangeTotals(){
     cnySum += Number(d.cost_cny || 0);
     const agents = d.agents || {};
     Object.keys(agents).forEach(function(a){
+      if (a === 'Trae') return;
       const x = agents[a] || {};
       if (x.prompt_base != null) {
         cacheRead += Number(x.cache_read || 0);
@@ -475,7 +477,7 @@ function renderCards(){
     ['总请求', num(t.requests), '当前区间累计'],
     ['总成本', isTrae ? cny(t.cnySum) : money(t.usd), isTrae ? '按积分折算' : (!isTrae && t.cnySum > 0 ? ('Trae ' + cny(t.cnySum) + ' 另计') : 'Claude / Codex 按模型计价')],
     ['Trae 积分', num(t.credits), t.cnySum > 0 ? cny(t.cnySum) : '积分消耗'],
-    ['缓存命中率', hitRate, t.cachePrompt > 0 ? ('缓存读 ' + compact(t.cacheRead) + ' · 提示 ' + compact(t.cachePrompt)) : '暂无缓存统计']
+    ['缓存命中率', hitRate, isTrae ? 'Trae 仅近 3 天有 Token 明细，不计入命中率' : (t.cachePrompt > 0 ? ('缓存读 ' + compact(t.cacheRead) + ' · 提示 ' + compact(t.cachePrompt) + ' · 不含 Trae') : '暂无缓存统计')]
   ];
   document.getElementById('cards').innerHTML = cards.map(function(c){
     return '<div class="card"><div class="label">' + c[0] + '</div><div class="value">' + c[1] + '</div><div class="hint">' + c[2] + '</div></div>';
@@ -747,10 +749,11 @@ function collectModels(){
     const list = DAYS[k].models || [];
     list.forEach(function(m){
       const key = m.agent + '|' + m.model;
-      if (!map.has(key)) map.set(key, { agent:m.agent, model:m.model, tokens:0, requests:0, cost_usd:0, credits:0, cost_cny:0, estimated:false, cost_estimated:false });
+      if (!map.has(key)) map.set(key, { agent:m.agent, model:m.model, tokens:0, requests:0, token_requests:0, cost_usd:0, credits:0, cost_cny:0, estimated:false, cost_estimated:false });
       const x = map.get(key);
       x.tokens += Number(m.tokens || 0);
       x.requests += Number(m.requests || 0);
+      x.token_requests += Number(m.token_requests || 0);
       x.cost_usd += Number(m.cost_usd || 0);
       x.credits += Number(m.credits || 0);
       x.cost_cny += Number(m.cost_cny || 0);
@@ -799,10 +802,17 @@ function renderModels(){
       costCell = x.cost_usd ? money(x.cost_usd) : '—';
       if (x.cost_usd && x.cost_estimated) costCell += '<span class="badge est">估算</span>';
     }
+    const reqCovered = creditBased && x.tokens > 0 && x.token_requests > 0 && x.token_requests < x.requests;
+    const tokCell = creditBased
+      ? (x.tokens > 0 ? compact(x.tokens) + '<span class="muted">（' + num(x.token_requests) + ' 条）</span>' : '—')
+      : num(x.tokens);
+    const reqCell = reqCovered
+      ? num(x.requests) + '<span class="muted">（' + num(x.token_requests) + ' 含Token）</span>'
+      : num(x.requests);
     return '<tr class="model-row' + (state.model === x.model ? ' active' : '') + '" data-model="' + esc(x.model) + '"><td><span class="dot" style="background:' + colorOf(x.agent) + '"></span>' + esc(x.agent) + '</td>' +
       '<td>' + esc(x.model) + (x.estimated ? '<span class="badge">线程级</span>' : '') + '</td>' +
-      '<td class="num">' + (creditBased ? (x.tokens > 0 ? num(x.tokens) : '—') : num(x.tokens)) + '</td>' +
-      '<td class="num">' + num(x.requests) + '</td>' +
+      '<td class="num">' + tokCell + '</td>' +
+      '<td class="num">' + reqCell + '</td>' +
       '<td class="num">' + costCell + '</td>' +
       '<td class="num">' + (creditBased ? num(x.credits) + ' / ' + cny(x.cost_cny) : '—') + '</td>' +
       '<td><div class="bar"><i style="width:' + w + '%;background:' + barColor + '"></i></div></td>' +
